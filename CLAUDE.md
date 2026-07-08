@@ -66,7 +66,7 @@ The letter only advances when the requested Gradle tasks contain `assemble`/`bun
 
 `IniParser.patchKeys()` patches key=value pairs anywhere in the INI (global keys like `font_bold`).
 
-`IniParser.patchProfileKey(text, profile, key, value)` patches a key only inside a `[profiles] -> [<profile>]` sub-section — used for the 12 per-profile keys (`PROFILE_SCOPED_KEYS` ∪ the original 6: `scheme`, `heading_marker`, `markdown_headings`, `margin_width`, `margin_height`, `word_goal`, plus `font_size`, `font_family`, `line_spacing`, `line_numbers`, `android_dark_mode`, `block_cursor`) to avoid clobbering values in other profiles/sections.
+`IniParser.patchProfileKey(text, profile, key, value)` patches a key only inside a `[profiles] -> [<profile>]` sub-section — used for the 12 per-profile keys (`PROFILE_SCOPED_KEYS` ∪ the original 6: `scheme`, `heading_marker`, `markdown_support`, `margin_width`, `margin_height`, `word_goal`, plus `font_size`, `font_family`, `line_spacing`, `line_numbers`, `android_dark_mode`, `block_cursor`) to avoid clobbering values in other profiles/sections.
 
 `IniParser.writeCustomScheme(text, name, colors)` / `removeSchemeSection(text, name)` manage `= scheme: name =` sections for custom schemes.
 
@@ -106,7 +106,7 @@ The editor uses `AndroidView { FlingEditText }` (a private `EditText` subclass �
 
 **TextWatcher** — `afterTextChanged` calls `vm.updateLiveCursor(selectionStart)` + `vm.updateContent(text)`. Guards with `if (ignoreTextChange[0]) return`.
 
-**Syntax highlighting** — `LaunchedEffect(content, headingMarker, markdownHeadings, commentMarker, boldMarker, italicMarker, underlineMarker, strikethroughMarker, hdColorInt, cmtColorInt, markupColorInt)` with `delay(300)` debounce + `withContext(Dispatchers.Default)`. Applies via marker span subclasses (`SyntaxHeadingSpan`, `SyntaxCommentSpan`, `SyntaxMarkupSpan`) on the Editable. `setSpan()` does NOT trigger TextWatcher — no guard needed.
+**Syntax highlighting** — `LaunchedEffect(content, headingMarker, markdownSupport, commentMarker, boldMarker, italicMarker, underlineMarker, strikethroughMarker, hdColorInt, cmtColorInt, markupColorInt)` with `delay(300)` debounce + `withContext(Dispatchers.Default)`. Applies via marker span subclasses (`SyntaxHeadingSpan`, `SyntaxCommentSpan`, `SyntaxMarkupSpan`) on the Editable. `setSpan()` does NOT trigger TextWatcher — no guard needed.
 
 `computeSyntaxSpans` takes all 5 inline/comment markers as configurable `String` params (mirrors Tcl/web, see "Configurable markup markers" below) — comment detection is `commentMarker.isNotEmpty() && text.startsWith(commentMarker, ts)` (anchored after leading spaces via `ts`), and inline markup is one combined `Regex` built by alternating `Regex.escape(marker) + ".+?" + Regex.escape(marker)` for each non-empty marker among bold/italic/underline/strikethrough — all four map to the single `markupColorInt`/`SyntaxMarkupSpan` (Android only has one `markupColor` per scheme, like the web version's single `hl-markup` CSS class; Tcl's 4-separate-colors model was NOT replicated).
 
@@ -209,7 +209,7 @@ Explorer-style browsing of subfolders inside the documents folder. Gated by `con
 
 ### Settings screen
 
-`SettingsData` data class mirrors the user-configurable fields of `AppConfig`. `getSettingsData()` reads current config; `applySettings(s)` calls `config.copy(...)`, `applyConfig()`, then persists fields via `IniParser.patchKeys` (global, e.g. `font_bold`) and `IniParser.patchProfileKey` for the 12 per-profile keys (`scheme`, `heading_marker`, `markdown_headings`, `margin_width`, `margin_height`, `word_goal`, `font_size`, `font_family`, `line_spacing`, `line_numbers`, `android_dark_mode`, `block_cursor`), scoped to `config.activeProfile`.
+`SettingsData` data class mirrors the user-configurable fields of `AppConfig`. `getSettingsData()` reads current config; `applySettings(s)` calls `config.copy(...)`, `applyConfig()`, then persists fields via `IniParser.patchKeys` (global, e.g. `font_bold`) and `IniParser.patchProfileKey` for the 12 per-profile keys (`scheme`, `heading_marker`, `markdown_support`, `margin_width`, `margin_height`, `word_goal`, `font_size`, `font_family`, `line_spacing`, `line_numbers`, `android_dark_mode`, `block_cursor`), scoped to `config.activeProfile`.
 
 `SettingsScreen` is tabbed via `ScrollableTabRow`/`Tab`, mirroring the desktop Tcl/Tk config dialog's tab set and order (`SETTINGS_TABS`): **Profile** (margins, word goal, line spacing), **Display** (heading marker, status bar zones), **Fonts** (font size, font family, bold, live preview), **Schemes** (scheme dropdown + "Edit scheme colors" → `SchemeConfigScreen`), **Timer** (type, duration, sound, alert, status bar display), **Misc** (Hemingway mode, autosave, "Edit INI directly"). Each tab is a private `@Composable` taking `(s: SettingsData, onChange: (SettingsData) -> Unit)`. `selectedTab` is local `mutableIntStateOf` — not persisted.
 
@@ -248,7 +248,7 @@ Driven from the `lastStyle[0]`-guarded style block in `EditorScreen`'s `update {
 
 ### Configurable markup markers
 
-Mirrors the Tcl/Tk and web versions: the Display tab's "Markup" section exposes `commentMarker`/`boldMarker`/`italicMarker`/`underlineMarker`/`strikethroughMarker` (all `String`, default `%`/`**`/`//`/`__`/`--`) plus a "Markdown headings (#)" `SwitchSettingRow` toggle for `markdownHeadings`. Persisted via `IniParser.parse()`'s `marker(k, def)` helper and `IniParser.patchKeys`, exposed as `WrithdeckViewModel` StateFlows, and consumed by `computeSyntaxSpans` in `EditorScreen.kt` (see "Syntax highlighting" above).
+Mirrors the Tcl/Tk and web versions: the Display tab's "Markup" section exposes `commentMarker`/`boldMarker`/`italicMarker`/`underlineMarker`/`strikethroughMarker` (all `String`, default `%`/`**`/`//`/`__`/`--`) plus a "Markdown support" `SwitchSettingRow` toggle for `markdownSupport`. Persisted via `IniParser.parse()`'s `marker(k, def)` helper and `IniParser.patchKeys`, exposed as `WrithdeckViewModel` StateFlows, and consumed by `computeSyntaxSpans` in `EditorScreen.kt` (see "Syntax highlighting" above). `markdownSupport` gates `#`..`######` headings and `* ` list bullets; `- ` list bullets are always highlighted. INI key `markdown_support` (canonical) with `markdown_headings` kept as a deprecated alias on read, and both written.
 
 `marker(k, def)` replicates the desktop INI convention where a literal `"0"` value means "marker disabled" (round-trips an empty string through hand-edited INI files): `keys[k]?.let { if (it == "0") "" else it } ?: def`.
 

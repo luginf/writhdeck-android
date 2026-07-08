@@ -137,7 +137,7 @@
     <string name="settings_display_right">Rechts</string>
     <string name="settings_display_editor">Editor</string>
     <string name="settings_display_heading_marker">Überschriftsmarkierung</string>
-    <string name="settings_display_markdown_headings">Markdown-Überschriften (#)</string>
+    <string name="settings_display_markdown_support">Markdown-Unterstützung</string>
     <string name="settings_display_block_cursor">Blockcursor</string>
     <string name="settings_display_blinking_cursor">Blinkender Cursor</string>
     <string name="settings_display_spell_check">Rechtschreibprüfung</string>
@@ -214,6 +214,10 @@
     <string name="browser_dialog_new_file_title">Neues Dokument</string>
     <string name="browser_dialog_new_file_label">Dateiname</string>
     <string name="browser_dialog_create">Erstellen</string>
+    <string name="browser_search_placeholder">Suchen…</string>
+    <string name="browser_search_clear">Suche löschen</string>
+    <string name="browser_search_no_results">Keine Ergebnisse für „%1$s"</string>
+    <string name="settings_display_heading_sizes">Größere Überschriften</string>
 
     <!-- SchemeConfigScreen.kt -->
     <string name="scheme_color_label_background">Hintergrund</string>

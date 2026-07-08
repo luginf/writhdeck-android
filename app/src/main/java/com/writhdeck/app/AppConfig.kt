@@ -59,7 +59,7 @@ data class AppConfig(
     val marginWidth: Int = 16,
     val marginHeight: Int = 16,
     val headingMarker: String = "=",
-    val markdownHeadings: Boolean = true,
+    val markdownSupport: Boolean = true,
     val commentMarker: String = "%",
     val boldMarker: String = "**",
     val italicMarker: String = "//",
@@ -107,7 +107,8 @@ data class AppConfig(
     val spellCheckLanguage: String = "system",
     // "system" = follow the device locale; otherwise forces the app UI to a specific
     // language regardless of the device's locale ("en", "fr", "es", ...).
-    val appLanguage: String = "system"
+    val appLanguage: String = "system",
+    val headingSizes: Boolean = false
 ) {
     /** True if [filename] passes [browserFilter] (or [browserShowAll] bypasses it).
      *  Mirrors the Tcl desktop's `list-docs` filtering: an empty filter or
@@ -368,7 +369,8 @@ object IniParser {
             marginWidth      = int("margin_width", 16).coerceAtLeast(0),
             marginHeight     = int("margin_height", 16).coerceAtLeast(0),
             headingMarker    = str("heading_marker", "="),
-            markdownHeadings = bool("markdown_headings", true),
+            // markdown_support is canonical; markdown_headings is the deprecated alias
+            markdownSupport = bool(if (keys.containsKey("markdown_support")) "markdown_support" else "markdown_headings", true),
             commentMarker    = marker("comment_marker", "%"),
             boldMarker       = marker("bold_marker", "**"),
             italicMarker     = marker("italic_marker", "//"),
@@ -418,7 +420,8 @@ object IniParser {
             browserSubdirs   = bool("browser_subdirs", true),
             spellCheckEnabled = bool("spell_check", true),
             spellCheckLanguage = str("spell_check_language", "system"),
-            appLanguage = str("app_language", "system")
+            appLanguage = str("app_language", "system"),
+            headingSizes = bool("heading_sizes", false)
         )
     }
 
@@ -491,6 +494,7 @@ object IniParser {
             appendLine("scheme = default")
             appendLine("heading_marker = =")
             appendLine("markdown_headings = yes")
+            appendLine("markdown_support = yes")
             appendLine("margin_width = 16")
             appendLine("margin_height = 16")
             appendLine("word_goal = 0")
@@ -507,6 +511,7 @@ object IniParser {
             appendLine("scheme = everforest")
             appendLine("heading_marker = =")
             appendLine("markdown_headings = no")
+            appendLine("markdown_support = no")
             appendLine("margin_width = 32")
             appendLine("margin_height = 24")
             appendLine("word_goal = 1000")

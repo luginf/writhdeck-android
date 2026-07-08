@@ -12,6 +12,7 @@ import android.text.Spannable
 import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.SuggestionSpan
 import android.util.TypedValue
 import android.view.ActionMode
@@ -100,6 +101,7 @@ import java.util.Locale
 private class SyntaxHeadingSpan(color: Int) : ForegroundColorSpan(color)
 private class SyntaxCommentSpan(color: Int) : ForegroundColorSpan(color)
 private class SyntaxMarkupSpan(color: Int) : ForegroundColorSpan(color)
+private class SyntaxSizeSpan(proportion: Float) : RelativeSizeSpan(proportion)
 private class SearchBgSpan(color: Int) : BackgroundColorSpan(color)
 private class SearchCurrentBgSpan(color: Int) : BackgroundColorSpan(color)
 private class SearchCurrentFgSpan(color: Int) : ForegroundColorSpan(color)
@@ -185,9 +187,18 @@ private class FlingEditText(context: Context) : EditText(context) {
         if (pos < 0 || pos != selectionEnd) return
         val l = layout ?: return
         val line = l.getLineForOffset(pos)
-        // Confine to the glyph box around the baseline (excludes line_spacing leading).
         val baseline = l.getLineBaseline(line).toFloat()
-        val fm = paint.fontMetrics
+
+        // If the cursor is on a heading line with a RelativeSizeSpan, scale the font metrics
+        // so the caret height matches the actual rendered glyph size.
+        val sizeProportion = editableText
+            ?.getSpans(pos, pos, SyntaxSizeSpan::class.java)
+            ?.firstOrNull()?.sizeChange ?: 1f
+        val fm = if (sizeProportion != 1f)
+            android.graphics.Paint(paint).apply { textSize = paint.textSize * sizeProportion }.fontMetrics
+        else
+            paint.fontMetrics
+        // Confine to the glyph box around the baseline (excludes line_spacing leading).
         val top = baseline + fm.ascent
         val bottom = baseline + fm.descent
         val left = l.getPrimaryHorizontal(pos)
@@ -200,10 +211,11 @@ private class FlingEditText(context: Context) : EditText(context) {
             // before a newline (no glyph to cover) — then fall back to an em width.
             val hasGlyph = text != null && pos < text.length && text[pos] != '\n' &&
                 l.getLineForOffset(pos + 1) == line
-            // No glyph to cover (end-of-line/text, before a newline): use a representative
-            // average-width char ("e") rather than the widest ("M"), which looked square.
-            val right = if (hasGlyph) l.getPrimaryHorizontal(pos + 1) else left + paint.measureText("e")
+            // No glyph to cover: use a representative average-width char ("e"), scaled.
+            val right = if (hasGlyph) l.getPrimaryHorizontal(pos + 1)
+                        else left + paint.measureText("e") * sizeProportion
             cursorPaint.set(paint)
+            if (sizeProportion != 1f) cursorPaint.textSize = paint.textSize * sizeProportion
             cursorPaint.color = blockCursorFill
             canvas.drawRect(left, top, right, bottom, cursorPaint)
             if (hasGlyph) {
@@ -304,10 +316,10 @@ fun parseHexColor(hex: String): Color {
     } catch (_: Exception) { Color.Unspecified }
 }
 
-data class SyntaxSpanData(val start: Int, val end: Int, val isHeading: Boolean, val isMarkup: Boolean = false, val color: Int)
+data class SyntaxSpanData(val start: Int, val end: Int, val isHeading: Boolean, val isMarkup: Boolean = false, val color: Int, val level: Int = 0)
 
 fun computeSyntaxSpans(
-    text: String, headingMarker: String, markdownHeadings: Boolean,
+    text: String, headingMarker: String, markdownSupport: Boolean,
     commentMarker: String, boldMarker: String, italicMarker: String,
     underlineMarker: String, strikethroughMarker: String,
     hdColorInt: Int, cmtColorInt: Int, markupColorInt: Int = 0
@@ -315,7 +327,7 @@ fun computeSyntaxSpans(
     if (hdColorInt == 0 && cmtColorInt == 0 && markupColorInt == 0) return emptyList()
     val spans = mutableListOf<SyntaxSpanData>()
     val mLen = headingMarker.length
-    val mdRe = if (markdownHeadings) Regex("^#{1,6}\\s") else null
+    val mdRe = if (markdownSupport) Regex("^#{1,6}\\s") else null
     val markupRe = if (markupColorInt != 0) {
         val parts = listOf(boldMarker, italicMarker, underlineMarker, strikethroughMarker)
             .filter { it.isNotEmpty() }
@@ -329,16 +341,32 @@ fun computeSyntaxSpans(
         val end = lineEnd.coerceAtMost(text.length)
         if (end > lineStart) {
             val isComment = commentMarker.isNotEmpty() && ts < lineEnd && text.startsWith(commentMarker, ts)
-            val isHeading = !isComment && mLen > 0 && lineEnd - lineStart > mLen &&
-                text.startsWith(headingMarker, ts) && run {
+            var headingLevel = 0
+            if (!isComment) {
+                if (mLen > 0 && lineEnd - lineStart > mLen && text.startsWith(headingMarker, ts)) {
                     var te = lineEnd - 1
                     while (te > ts && text[te] == ' ') te--
-                    te >= ts + mLen && text.startsWith(headingMarker, te - mLen + 1)
-                } || (!isComment && mdRe != null && ts < lineEnd &&
-                    mdRe.containsMatchIn(text.substring(lineStart, lineEnd)))
+                    if (te >= ts + mLen && text.startsWith(headingMarker, te - mLen + 1)) {
+                        var pos = ts
+                        while (pos + mLen <= lineEnd && text.startsWith(headingMarker, pos)) { headingLevel++; pos += mLen }
+                    }
+                }
+                if (headingLevel == 0 && mdRe != null && ts < lineEnd &&
+                    mdRe.containsMatchIn(text.substring(lineStart, lineEnd))) {
+                    var pos = lineStart
+                    while (pos < lineEnd && text[pos] == '#') { headingLevel++; pos++ }
+                }
+            }
+            val isHeading = headingLevel > 0
+            // List item: "- " always, "* " only with Markdown support. Whole line
+            // in the markup colour, like bold/italic spans.
+            val isList = markupColorInt != 0 && !isComment && !isHeading &&
+                ts + 1 < lineEnd && text[ts + 1] == ' ' &&
+                (text[ts] == '-' || (markdownSupport && text[ts] == '*'))
             when {
                 isComment && cmtColorInt != 0 -> spans.add(SyntaxSpanData(lineStart, end, false, false, cmtColorInt))
-                isHeading && hdColorInt != 0  -> spans.add(SyntaxSpanData(lineStart, end, true,  false, hdColorInt))
+                isHeading && hdColorInt != 0  -> spans.add(SyntaxSpanData(lineStart, end, true,  false, hdColorInt, headingLevel))
+                isList -> spans.add(SyntaxSpanData(lineStart, end, false, true, markupColorInt))
                 !isComment && !isHeading && markupRe != null -> {
                     val lineText = text.substring(lineStart, lineEnd)
                     for (m in markupRe.findAll(lineText)) {
@@ -355,10 +383,11 @@ fun computeSyntaxSpans(
     return spans
 }
 
-fun applySyntaxSpansToEditable(editable: Editable, spans: List<SyntaxSpanData>) {
+fun applySyntaxSpansToEditable(editable: Editable, spans: List<SyntaxSpanData>, headingSizes: Boolean = false) {
     editable.getSpans(0, editable.length, SyntaxHeadingSpan::class.java).forEach { editable.removeSpan(it) }
     editable.getSpans(0, editable.length, SyntaxCommentSpan::class.java).forEach { editable.removeSpan(it) }
     editable.getSpans(0, editable.length, SyntaxMarkupSpan::class.java).forEach { editable.removeSpan(it) }
+    editable.getSpans(0, editable.length, SyntaxSizeSpan::class.java).forEach { editable.removeSpan(it) }
     for (sd in spans) {
         val s = sd.start.coerceIn(0, editable.length)
         val e = sd.end.coerceIn(0, editable.length)
@@ -369,6 +398,16 @@ fun applySyntaxSpansToEditable(editable: Editable, spans: List<SyntaxSpanData>) 
                 else         -> SyntaxCommentSpan(sd.color)
             }
             editable.setSpan(span, s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (headingSizes && sd.isHeading) {
+                val proportion = when (sd.level) {
+                    1 -> 1.8f
+                    2 -> 1.6f
+                    3 -> 1.4f
+                    4 -> 1.2f
+                    else -> 1.0f
+                }
+                if (proportion != 1.0f) editable.setSpan(SyntaxSizeSpan(proportion), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
     }
 }
@@ -608,7 +647,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     val currentFile by vm.currentFile.collectAsStateWithLifecycle()
     val dirty by vm.dirty.collectAsStateWithLifecycle()
     val headingMarker by vm.headingMarker.collectAsStateWithLifecycle()
-    val markdownHeadings by vm.markdownHeadings.collectAsStateWithLifecycle()
+    val markdownSupport by vm.markdownSupport.collectAsStateWithLifecycle()
     val commentMarker by vm.commentMarker.collectAsStateWithLifecycle()
     val boldMarker by vm.boldMarker.collectAsStateWithLifecycle()
     val italicMarker by vm.italicMarker.collectAsStateWithLifecycle()
@@ -635,6 +674,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     val lineSpacing by vm.lineSpacing.collectAsStateWithLifecycle()
     val hemingwayMode by vm.hemingwayMode.collectAsStateWithLifecycle()
     val lineNumbersEnabled by vm.lineNumbersEnabled.collectAsStateWithLifecycle()
+    val headingSizes by vm.headingSizes.collectAsStateWithLifecycle()
     val toc by vm.toc.collectAsStateWithLifecycle()
     val saveBinding = remember(keySave) { tkKeyToAndroid(keySave) }
     val findBinding = remember(keyFind) { tkKeyToAndroid(keyFind) }
@@ -659,6 +699,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     val statusBar by vm.statusBar.collectAsStateWithLifecycle()
     val fileWritable by vm.fileWritable.collectAsStateWithLifecycle()
     val isScratchpad by vm.isScratchpad.collectAsStateWithLifecycle()
+    val showReadOnlySaveAs by vm.showReadOnlySaveAs.collectAsStateWithLifecycle()
     val snackbarMessage by vm.snackbarMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -912,21 +953,21 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
 
     // Syntax highlighting — computed async with 300ms debounce to avoid blocking on large files.
     LaunchedEffect(
-        content, headingMarker, markdownHeadings,
+        content, headingMarker, markdownSupport,
         commentMarker, boldMarker, italicMarker, underlineMarker, strikethroughMarker,
-        hdColorInt, cmtColorInt, markupColorInt
+        hdColorInt, cmtColorInt, markupColorInt, headingSizes
     ) {
         val snap = content
         delay(300)
         if (content != snap) return@LaunchedEffect
         val spans = withContext(Dispatchers.Default) {
             computeSyntaxSpans(
-                snap, headingMarker, markdownHeadings,
+                snap, headingMarker, markdownSupport,
                 commentMarker, boldMarker, italicMarker, underlineMarker, strikethroughMarker,
                 hdColorInt, cmtColorInt, markupColorInt
             )
         }
-        editorRef.value?.editableText?.let { applySyntaxSpansToEditable(it, spans) }
+        editorRef.value?.editableText?.let { applySyntaxSpansToEditable(it, spans, headingSizes) }
     }
 
     // Spell checking — Android's built-in EditText spellchecker only underlines text
@@ -2047,6 +2088,25 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                     TextButton(onClick = { showSaveConfirm = false; doBack() }) { Text(stringResource(R.string.editor_btn_dont_save)) }
                     TextButton(onClick = { showSaveConfirm = false }) { Text(stringResource(R.string.editor_btn_cancel)) }
                 }
+            }
+        )
+    }
+
+    if (showReadOnlySaveAs) {
+        AlertDialog(
+            onDismissRequest = { vm.dismissReadOnlySaveAs() },
+            title = { Text(stringResource(R.string.editor_dialog_save_as_readonly_title)) },
+            text = { Text(stringResource(R.string.editor_dialog_save_as_readonly_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.dismissReadOnlySaveAs()
+                    val defaultName = if (isScratchpad) "scratchpad.txt"
+                        else currentFile?.name ?: "document.txt"
+                    saveAsLauncher.launch(defaultName)
+                }) { Text(stringResource(R.string.editor_menu_save_as)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissReadOnlySaveAs() }) { Text(stringResource(R.string.editor_btn_cancel)) }
             }
         )
     }

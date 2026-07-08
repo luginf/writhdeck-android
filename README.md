@@ -21,6 +21,7 @@ Pure Kotlin + Jetpack Compose. No Tcl/JNI engine — all logic (config parsing, 
 - Color themes: alt01, alt02, gruvbox, nord, solarized, everforest, retro, and custom schemes
 - Edit `writhdeck.ini` directly inside the app
 - Open `.txt` files from an external file manager
+- Read-only file handling: status bar shows `lecture-seule`, saving offers Save As
 - Config shared with desktop versions via `writhdeck.ini`
 
 ---

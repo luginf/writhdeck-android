@@ -266,7 +266,8 @@ private fun DisplayTab(s: SettingsData, onChange: (SettingsData) -> Unit) {
 
     SettingsSection(stringResource(R.string.settings_display_editor))
     StringSettingRow(stringResource(R.string.settings_display_heading_marker), s.headingMarker) { onChange(s.copy(headingMarker = it)) }
-    SwitchSettingRow(stringResource(R.string.settings_display_markdown_headings), s.markdownHeadings) { onChange(s.copy(markdownHeadings = it)) }
+    SwitchSettingRow(stringResource(R.string.settings_display_markdown_support), s.markdownSupport) { onChange(s.copy(markdownSupport = it)) }
+    SwitchSettingRow(stringResource(R.string.settings_display_heading_sizes), s.headingSizes) { onChange(s.copy(headingSizes = it)) }
     SwitchSettingRow(stringResource(R.string.settings_display_block_cursor), s.blockCursor) { onChange(s.copy(blockCursor = it)) }
     SwitchSettingRow(stringResource(R.string.settings_display_blinking_cursor), s.cursorBlink) { onChange(s.copy(cursorBlink = it)) }
     SwitchSettingRow(stringResource(R.string.settings_display_spell_check), s.spellCheckEnabled) { onChange(s.copy(spellCheckEnabled = it)) }

@@ -137,7 +137,7 @@
     <string name="settings_display_right">Derecha</string>
     <string name="settings_display_editor">Editor</string>
     <string name="settings_display_heading_marker">Marcador de título</string>
-    <string name="settings_display_markdown_headings">Títulos Markdown (#)</string>
+    <string name="settings_display_markdown_support">Soporte Markdown</string>
     <string name="settings_display_block_cursor">Cursor de bloque</string>
     <string name="settings_display_blinking_cursor">Cursor intermitente</string>
     <string name="settings_display_spell_check">Corrector ortográfico</string>
@@ -214,6 +214,10 @@
     <string name="browser_dialog_new_file_title">Nuevo documento</string>
     <string name="browser_dialog_new_file_label">Nombre del archivo</string>
     <string name="browser_dialog_create">Crear</string>
+    <string name="browser_search_placeholder">Buscar…</string>
+    <string name="browser_search_clear">Borrar búsqueda</string>
+    <string name="browser_search_no_results">Sin resultados para "%1$s"</string>
+    <string name="settings_display_heading_sizes">Títulos más grandes</string>
 
     <!-- SchemeConfigScreen.kt -->
     <string name="scheme_color_label_background">Fondo</string>

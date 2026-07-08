@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,10 +17,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
@@ -74,6 +77,31 @@ fun BrowserScreen(
     val storageGranted by vm.storagePermissionGranted.collectAsStateWithLifecycle()
     val engineReady by vm.engineReady.collectAsStateWithLifecycle()
     val snackbarMessage by vm.snackbarMessage.collectAsStateWithLifecycle()
+    val themeColors by vm.themeColors.collectAsStateWithLifecycle()
+
+    val searchBgColor = remember(themeColors.bg) {
+        val c = parseHexColor(themeColors.bg)
+        val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+        if (lum < 0.5f)
+            androidx.compose.ui.graphics.Color(
+                red = (c.red + (1f - c.red) * 0.1f).coerceIn(0f, 1f),
+                green = (c.green + (1f - c.green) * 0.1f).coerceIn(0f, 1f),
+                blue = (c.blue + (1f - c.blue) * 0.1f).coerceIn(0f, 1f),
+                alpha = 1f
+            )
+        else
+            androidx.compose.ui.graphics.Color(
+                red = (c.red * 0.9f).coerceIn(0f, 1f),
+                green = (c.green * 0.9f).coerceIn(0f, 1f),
+                blue = (c.blue * 0.9f).coerceIn(0f, 1f),
+                alpha = 1f
+            )
+    }
+    val searchFgColor = remember(themeColors.fg) { parseHexColor(themeColors.fg) }
+    val searchCmtColor = remember(themeColors.commentColor) { parseHexColor(themeColors.commentColor) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    val isSearching = searchQuery.isNotBlank()
 
     var showNewDialog by remember { mutableStateOf(false) }
     var newFileName by remember { mutableStateOf("") }
@@ -103,6 +131,16 @@ fun BrowserScreen(
     val favPaths by remember { derivedStateOf { favoriteDocs.map { it.path }.toSet() } }
     val recentOnly by remember {
         derivedStateOf { recentDocs.filter { r -> r.path !in favPaths } }
+    }
+
+    val searchResults = remember(searchQuery, favoriteDocs, docs, recentOnly) {
+        if (searchQuery.isBlank()) emptyList()
+        else {
+            val seen = mutableSetOf<String>()
+            (favoriteDocs + docs + recentOnly).filter { entry ->
+                seen.add(entry.path) && entry.name.contains(searchQuery, ignoreCase = true)
+            }
+        }
     }
 
     // Keyboard shortcut support (hardware keyboard + virtual keyboard via icon)
@@ -135,15 +173,23 @@ fun BrowserScreen(
     val listState = rememberLazyListState()
     val navScope = rememberCoroutineScope()
     // Folders are tap-only; arrow keys navigate files (Favorites -> Documents -> Recent,
-    // or just the current folder's files when inside a subfolder).
-    val navEntries = if (inSubdir) docs else favoriteDocs + docs + recentOnly
+    // or just the current folder's files when inside a subfolder, or search results).
+    val navEntries = when {
+        isSearching -> searchResults
+        inSubdir -> docs
+        else -> favoriteDocs + docs + recentOnly
+    }
 
     // Absolute LazyColumn item index for `entry` — must mirror the `item`/`items` emission
     // order in the LazyColumn below (scratchpad, permission banner, then either the
     // single-folder view or Favorites/Folders/Documents/Recent at the root).
     fun navItemIndex(entry: DocEntry): Int {
-        var idx = 1 // scratchpad row
+        var idx = 2 // search field + scratchpad row
         if (!storageGranted && !permissionBannerDismissed) idx++
+        if (isSearching) {
+            val i = searchResults.indexOfFirst { it.path == entry.path }
+            return if (i >= 0) idx + i else idx
+        }
         if (inSubdir) {
             idx++           // breadcrumb header
             idx++           // ".." row
@@ -271,6 +317,59 @@ fun BrowserScreen(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    // Search field
+                    item(key = "search") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .background(searchBgColor, RoundedCornerShape(8.dp)),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = searchCmtColor,
+                                modifier = Modifier.padding(start = 12.dp, end = 8.dp).size(18.dp)
+                            )
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it; selectedEntry = null },
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    color = searchFgColor
+                                ),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+                                decorationBox = { innerTextField ->
+                                    Box {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                stringResource(R.string.browser_search_placeholder),
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodyMedium.copy(color = searchCmtColor)
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                }
+                            )
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = ""; selectedEntry = null },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Clear,
+                                        contentDescription = stringResource(R.string.browser_search_clear),
+                                        tint = searchCmtColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Scratchpad — always-visible quick note
                     item(key = "scratchpad") {
                         Row(
@@ -346,7 +445,34 @@ fun BrowserScreen(
                         }
                     }
 
-                    if (inSubdir) {
+                    if (isSearching) {
+                        if (searchResults.isEmpty()) {
+                            item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        stringResource(R.string.browser_search_no_results, searchQuery),
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            items(searchResults, key = { "search_${it.path}" }) { entry ->
+                                DocListItem(
+                                    entry = entry,
+                                    isFavorite = entry.path in favPaths,
+                                    isSelected = selectedEntry?.path == entry.path,
+                                    onClick = { selectedEntry = entry; imeAllowed = false; onOpenFile(entry) },
+                                    onLongClick = { selectedEntry = entry; contextEntry = entry; showContextMenu = true },
+                                    onToggleFavorite = { selectedEntry = entry; vm.toggleFavorite(entry) }
+                                )
+                            }
+                        }
+                    } else if (inSubdir) {
                         // Single-folder navigation view (breadcrumb, "..", folders, files)
                         item { SectionHeader(browserDir?.let { File(it).name } ?: "") }
                         item { FolderNavItem(label = "..", onClick = { selectedEntry = null; vm.browserUp() }) }

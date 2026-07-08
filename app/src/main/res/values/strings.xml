@@ -59,6 +59,9 @@
     <string name="editor_cmd_action_close">close</string>
     <string name="editor_default_title">Editor</string>
     <string name="editor_title_readonly_suffix">[read-only]</string>
+    <string name="editor_status_readonly">lecture-seule</string>
+    <string name="editor_dialog_save_as_readonly_title">Read-only file</string>
+    <string name="editor_dialog_save_as_readonly_text">This file is read-only and cannot be saved in place.\n\nSave as a new file?</string>
     <string name="editor_cd_exit_distraction_free">Exit distraction-free</string>
     <string name="editor_cd_menu">Menu</string>
     <string name="editor_cd_previous">Previous</string>
@@ -137,7 +140,7 @@
     <string name="settings_display_right">Right</string>
     <string name="settings_display_editor">Editor</string>
     <string name="settings_display_heading_marker">Heading marker</string>
-    <string name="settings_display_markdown_headings">Markdown headings (#)</string>
+    <string name="settings_display_markdown_support">Markdown support</string>
     <string name="settings_display_block_cursor">Block cursor</string>
     <string name="settings_display_blinking_cursor">Blinking cursor</string>
     <string name="settings_display_spell_check">Spell check</string>
@@ -214,6 +217,10 @@
     <string name="browser_dialog_new_file_title">New document</string>
     <string name="browser_dialog_new_file_label">File name</string>
     <string name="browser_dialog_create">Create</string>
+    <string name="browser_search_placeholder">Search…</string>
+    <string name="browser_search_clear">Clear search</string>
+    <string name="browser_search_no_results">No results for "%1$s"</string>
+    <string name="settings_display_heading_sizes">Larger headings</string>
 
     <!-- SchemeConfigScreen.kt -->
     <string name="scheme_color_label_background">Background</string>

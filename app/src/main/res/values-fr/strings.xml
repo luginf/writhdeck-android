@@ -59,6 +59,9 @@
     <string name="editor_cmd_action_close">fermer</string>
     <string name="editor_default_title">Éditeur</string>
     <string name="editor_title_readonly_suffix">[lecture seule]</string>
+    <string name="editor_status_readonly">lecture-seule</string>
+    <string name="editor_dialog_save_as_readonly_title">Fichier en lecture seule</string>
+    <string name="editor_dialog_save_as_readonly_text">Ce fichier est en lecture seule et ne peut pas être enregistré en place.\n\nEnregistrer sous un nouveau nom ?</string>
     <string name="editor_cd_exit_distraction_free">Quitter le mode sans distraction</string>
     <string name="editor_cd_menu">Menu</string>
     <string name="editor_cd_previous">Précédent</string>
@@ -137,7 +140,7 @@
     <string name="settings_display_right">Droite</string>
     <string name="settings_display_editor">Éditeur</string>
     <string name="settings_display_heading_marker">Marqueur de titre</string>
-    <string name="settings_display_markdown_headings">Titres Markdown (#)</string>
+    <string name="settings_display_markdown_support">Support Markdown</string>
     <string name="settings_display_block_cursor">Curseur bloc</string>
     <string name="settings_display_blinking_cursor">Curseur clignotant</string>
     <string name="settings_display_spell_check">Correcteur orthographique</string>
@@ -214,6 +217,10 @@
     <string name="browser_dialog_new_file_title">Nouveau document</string>
     <string name="browser_dialog_new_file_label">Nom du fichier</string>
     <string name="browser_dialog_create">Créer</string>
+    <string name="browser_search_placeholder">Rechercher…</string>
+    <string name="browser_search_clear">Effacer la recherche</string>
+    <string name="browser_search_no_results">Aucun résultat pour « %1$s »</string>
+    <string name="settings_display_heading_sizes">Titres plus grands</string>
 
     <!-- SchemeConfigScreen.kt -->
     <string name="scheme_color_label_background">Fond</string>

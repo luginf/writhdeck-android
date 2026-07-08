@@ -1,5 +1,6 @@
 package com.writhdeck.app
 
+import com.writhdeck.app.R
 import android.Manifest
 import android.app.Application
 import android.content.ContentResolver
@@ -59,7 +60,7 @@ data class SettingsData(
     val marginHeight: Int = 16,
     val wordGoal: Int = 0,
     val headingMarker: String = "=",
-    val markdownHeadings: Boolean = true,
+    val markdownSupport: Boolean = true,
     val commentMarker: String = "%",
     val boldMarker: String = "**",
     val italicMarker: String = "//",
@@ -84,7 +85,8 @@ data class SettingsData(
     val spellCheckEnabled: Boolean = true,
     val spellCheckLanguage: String = "system",
     val androidDarkMode: String = "auto",
-    val appLanguage: String = "system"
+    val appLanguage: String = "system",
+    val headingSizes: Boolean = false
 )
 
 class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
@@ -176,8 +178,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _headingMarker = MutableStateFlow("=")
     val headingMarker = _headingMarker.asStateFlow()
-    private val _markdownHeadings = MutableStateFlow(true)
-    val markdownHeadings = _markdownHeadings.asStateFlow()
+    private val _markdownSupport = MutableStateFlow(true)
+    val markdownSupport = _markdownSupport.asStateFlow()
     private val _keySave = MutableStateFlow("Control-s")
     val keySave = _keySave.asStateFlow()
     private val _keyFind = MutableStateFlow("Control-f")
@@ -234,6 +236,9 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
     private val _appLanguage = MutableStateFlow("system")
     val appLanguage = _appLanguage.asStateFlow()
 
+    private val _headingSizes = MutableStateFlow(false)
+    val headingSizes = _headingSizes.asStateFlow()
+
     private val _timerType = MutableStateFlow("countdown")
     val timerType = _timerType.asStateFlow()
 
@@ -256,6 +261,10 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _fileWritable = MutableStateFlow(true)
     val fileWritable = _fileWritable.asStateFlow()
+
+    private val _showReadOnlySaveAs = MutableStateFlow(false)
+    val showReadOnlySaveAs = _showReadOnlySaveAs.asStateFlow()
+    fun dismissReadOnlySaveAs() { _showReadOnlySaveAs.value = false }
 
     private val _isScratchpad = MutableStateFlow(false)
     val isScratchpad = _isScratchpad.asStateFlow()
@@ -365,7 +374,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun applyConfig() {
         _headingMarker.value = config.headingMarker
-        _markdownHeadings.value = config.markdownHeadings
+        _markdownSupport.value = config.markdownSupport
         _commentMarker.value = config.commentMarker
         _boldMarker.value = config.boldMarker
         _italicMarker.value = config.italicMarker
@@ -391,6 +400,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         _spellCheckEnabled.value = config.spellCheckEnabled
         _spellCheckLanguage.value = config.spellCheckLanguage
         _appLanguage.value = config.appLanguage
+        _headingSizes.value = config.headingSizes
         getApplication<Application>().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(PREF_LANGUAGE, config.appLanguage).apply()
         _darkModePreference.value = config.androidDarkMode
@@ -426,15 +436,15 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             delay(300)
             val text = _content.value
             val marker = config.headingMarker
-            val md = config.markdownHeadings
+            val md = config.markdownSupport
             _toc.value = withContext(Dispatchers.Default) { buildTocInternal(text, marker, md) }
         }
     }
 
-    private fun buildTocInternal(text: String, headingMarker: String, markdownHeadings: Boolean): List<TocEntry> {
+    private fun buildTocInternal(text: String, headingMarker: String, markdownSupport: Boolean): List<TocEntry> {
         val entries = mutableListOf<TocEntry>()
         val mLen = headingMarker.length
-        val mdRe = if (markdownHeadings) Regex("^(#{1,6})\\s+(.+)$") else null
+        val mdRe = if (markdownSupport) Regex("^(#{1,6})\\s+(.+)$") else null
         var offset = 0
         for (line in text.lines()) {
             val trimmed = line.trim()
@@ -650,7 +660,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             var text = if (iniFile.exists()) iniFile.readText() else IniParser.write(config)
             text = IniParser.patchProfileKey(text, name, "scheme",            s.scheme)
             text = IniParser.patchProfileKey(text, name, "heading_marker",    s.headingMarker)
-            text = IniParser.patchProfileKey(text, name, "markdown_headings", b(s.markdownHeadings))
+            text = IniParser.patchProfileKey(text, name, "markdown_headings", b(s.markdownSupport))
+            text = IniParser.patchProfileKey(text, name, "markdown_support",  b(s.markdownSupport))
             text = IniParser.patchProfileKey(text, name, "margin_width",      s.marginWidth.toString())
             text = IniParser.patchProfileKey(text, name, "margin_height",     s.marginHeight.toString())
             text = IniParser.patchProfileKey(text, name, "word_goal",         s.wordGoal.toString())
@@ -944,7 +955,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                 _dirty.value = false
             }
         } else if (uri != null) {
-            _snackbarMessage.value = "File is read-only"
+            _showReadOnlySaveAs.value = true
         } else {
             viewModelScope.launch {
                 val ok = withContext(Dispatchers.IO) {
@@ -957,7 +968,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                     if (entry.name == "writhdeck.ini") reloadConfig()
                 } else {
                     _fileWritable.value = false
-                    _snackbarMessage.value = "Cannot save: file is not writable"
+                    _showReadOnlySaveAs.value = true
                 }
                 refreshStatus()
             }
@@ -1177,7 +1188,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         marginHeight     = config.marginHeight,
         wordGoal         = config.wordGoal,
         headingMarker    = config.headingMarker,
-        markdownHeadings = config.markdownHeadings,
+        markdownSupport = config.markdownSupport,
         commentMarker    = config.commentMarker,
         boldMarker       = config.boldMarker,
         italicMarker     = config.italicMarker,
@@ -1202,7 +1213,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         spellCheckEnabled = config.spellCheckEnabled,
         spellCheckLanguage = config.spellCheckLanguage,
         androidDarkMode   = config.androidDarkMode,
-        appLanguage       = config.appLanguage
+        appLanguage       = config.appLanguage,
+        headingSizes      = config.headingSizes
     )
 
     fun applySettings(s: SettingsData) {
@@ -1218,7 +1230,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             marginHeight     = s.marginHeight,
             wordGoal         = s.wordGoal,
             headingMarker    = s.headingMarker,
-            markdownHeadings = s.markdownHeadings,
+            markdownSupport = s.markdownSupport,
             commentMarker    = s.commentMarker,
             boldMarker       = s.boldMarker,
             italicMarker     = s.italicMarker,
@@ -1243,7 +1255,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             spellCheckEnabled  = s.spellCheckEnabled,
             spellCheckLanguage = s.spellCheckLanguage,
             androidDarkMode    = s.androidDarkMode,
-            appLanguage        = s.appLanguage
+            appLanguage        = s.appLanguage,
+            headingSizes       = s.headingSizes
         )
         applyConfig()
         if (prevLanguage != s.appLanguage) _languageChanged.tryEmit(Unit)
@@ -1278,7 +1291,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                 "spell_check"       to b(s.spellCheckEnabled),
                 "spell_check_language" to s.spellCheckLanguage,
                 "app_language"      to s.appLanguage,
-                "cursor_blink"      to b(s.cursorBlink)
+                "cursor_blink"      to b(s.cursorBlink),
+                "heading_sizes"     to b(s.headingSizes)
             )
             // Profile-scoped keys (defined per `[profiles] -> [<name>]` sub-section, see
             // IniParser.write()'s default/novel template) — patched only within the
@@ -1287,7 +1301,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             // every profile's value with the same one.
             text = IniParser.patchProfileKey(text, activeProfile, "scheme", s.scheme)
             text = IniParser.patchProfileKey(text, activeProfile, "heading_marker", s.headingMarker)
-            text = IniParser.patchProfileKey(text, activeProfile, "markdown_headings", b(s.markdownHeadings))
+            text = IniParser.patchProfileKey(text, activeProfile, "markdown_headings", b(s.markdownSupport))
+            text = IniParser.patchProfileKey(text, activeProfile, "markdown_support", b(s.markdownSupport))
             text = IniParser.patchProfileKey(text, activeProfile, "margin_width", s.marginWidth.toString())
             text = IniParser.patchProfileKey(text, activeProfile, "margin_height", s.marginHeight.toString())
             text = IniParser.patchProfileKey(text, activeProfile, "word_goal", s.wordGoal.toString())
@@ -1344,7 +1359,12 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         tokens.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString("") { tok ->
             when (tok) {
                 "ws"       -> if (_wsDualMode.value) "[${_wsActive.value}] " else ""
-                "filename" -> _currentFile.value?.name ?: ""
+                "filename" -> {
+                    val name = _currentFile.value?.name ?: ""
+                    if (!_fileWritable.value && !_isScratchpad.value && name.isNotEmpty())
+                        "$name [${getApplication<Application>().getString(R.string.editor_status_readonly)}]"
+                    else name
+                }
                 "dirty"    -> if (_dirty.value) " *" else ""
                 "words"    -> "${_wordCount.value} w"
                 "chars"    -> "${_content.value.length} c"
