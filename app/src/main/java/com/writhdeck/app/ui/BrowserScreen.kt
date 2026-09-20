@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,8 +80,10 @@ fun BrowserScreen(
     val snackbarMessage by vm.snackbarMessage.collectAsStateWithLifecycle()
     val themeColors by vm.themeColors.collectAsStateWithLifecycle()
 
-    val searchBgColor = remember(themeColors.bg) {
+    val searchBgColor = remember(themeColors.bg, themeColors.highContrast) {
         val c = parseHexColor(themeColors.bg)
+        // E-ink (high contrast): no tinted fill, the field is outlined instead (see below).
+        if (themeColors.highContrast) return@remember c
         val lum = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
         if (lum < 0.5f)
             androidx.compose.ui.graphics.Color(
@@ -301,7 +304,15 @@ fun BrowserScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showNewDialog = true }) {
+            // E-ink (high contrast): solid foreground-colour button, no grey fill and no shadow.
+            val hc = themeColors.highContrast
+            FloatingActionButton(
+                onClick = { showNewDialog = true },
+                containerColor = if (hc) MaterialTheme.colorScheme.primary else FloatingActionButtonDefaults.containerColor,
+                contentColor = if (hc) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.contentColorFor(FloatingActionButtonDefaults.containerColor),
+                elevation = if (hc) FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
+                            else FloatingActionButtonDefaults.elevation()
+            ) {
                 Icon(Icons.Default.Add, contentDescription = stringResource(R.string.browser_action_new))
             }
         },
@@ -323,7 +334,10 @@ fun BrowserScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .background(searchBgColor, RoundedCornerShape(8.dp)),
+                                .background(searchBgColor, RoundedCornerShape(8.dp))
+                                .then(if (themeColors.highContrast)
+                                    Modifier.border(1.5.dp, searchFgColor, RoundedCornerShape(8.dp))
+                                else Modifier),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(

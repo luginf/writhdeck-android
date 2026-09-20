@@ -61,14 +61,14 @@ WrithdeckViewModel.kt  (StateFlows, business logic)
         |
 AppConfig.kt    — IniParser, ThemeColors
 StateStore.kt   — hand-rolled JSON persistence (.writhdeck.json)
-ColorSchemes.kt — 8 built-in schemes + custom schemes
+ColorSchemes.kt — 9 built-in schemes + custom schemes
 ```
 
 | Module | Role |
 |---|---|
 | `AppConfig.kt` | INI parse/write, profile support, custom scheme sections |
 | `StateStore.kt` | Load/save app state, path migration, cursor restore |
-| `ColorSchemes.kt` | `SchemeColors` + 8 built-in color schemes |
+| `ColorSchemes.kt` | `SchemeColors` + 9 built-in color schemes |
 | `WrithdeckViewModel.kt` | All business logic: docs, timer, favorites, autosave, workspaces |
 | `ui/EditorScreen.kt` | `AndroidView { EditText }` — virtualized for large files |
 | `ui/BrowserScreen.kt` | File browser, keyboard shortcuts |

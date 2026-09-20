@@ -29,6 +29,8 @@
     <string name="editor_menu_writing_stats">Schreibstatistiken</string>
     <string name="editor_menu_structure_analysis">Strukturanalyse</string>
     <string name="editor_menu_word_frequency">Worthäufigkeit</string>
+    <string name="editor_menu_repetitions">Wiederholungen</string>
+    <string name="editor_menu_chapter_occurrences">Vorkommen nach Kapitel</string>
     <string name="editor_menu_file_info">Dateiinfo</string>
     <string name="editor_menu_export_txt">Als .txt exportieren</string>
     <string name="editor_menu_export_md">Als .md exportieren</string>
@@ -62,6 +64,8 @@
     <string name="editor_cd_exit_distraction_free">Ablenkungsfreiheit beenden</string>
     <string name="editor_cd_menu">Menü</string>
     <string name="editor_cd_previous">Vorheriges</string>
+    <string name="editor_cd_page_up">Seite zurück</string>
+    <string name="editor_cd_page_down">Seite vor</string>
     <string name="editor_cd_next">Nächstes</string>
     <string name="editor_cd_toggle_replace">Ersetzen umschalten</string>
     <string name="editor_cd_close_search">Suche schließen</string>
@@ -78,6 +82,7 @@
     <string name="editor_dialog_file_info_size">Größe: %1$s</string>
     <string name="editor_dialog_file_info_modified">Geändert: %1$s</string>
     <string name="editor_dialog_file_info_words">Wörter: %1$d</string>
+    <string name="editor_dialog_file_info_words_no_comments">Wörter (ohne Kommentare): %1$d</string>
     <string name="editor_dialog_file_info_characters">Zeichen: %1$d</string>
     <string name="editor_dialog_timer_finished_title">Timer beendet</string>
     <string name="editor_dialog_timer_finished_text">Deine Schreibsitzung ist abgeschlossen.</string>
@@ -95,6 +100,14 @@
     <string name="editor_btn_cancel">Abbrechen</string>
     <string name="editor_dialog_word_freq_title">Worthäufigkeit</string>
     <string name="editor_dialog_word_freq_empty">Keine Wörter gefunden.</string>
+    <string name="editor_words_sort_count">Nach Anzahl</string>
+    <string name="editor_words_sort_alpha">A-Z</string>
+    <string name="editor_words_search_hint">Suche</string>
+    <string name="editor_dialog_repetitions_title">Wiederholungen</string>
+    <string name="editor_dialog_repetitions_empty">Keine Wiederholungen gefunden.</string>
+    <string name="editor_dialog_repetitions_distance">%1$d Wörter entfernt</string>
+    <string name="editor_dialog_chapter_occ_title">Vorkommen nach Kapitel</string>
+    <string name="editor_cd_jump_chapter">Zum Kapitel springen</string>
     <string name="editor_dialog_goto_line_title">Zur Zeile gehen</string>
     <string name="editor_dialog_goto_line_label">Zeile (1–%1$d)</string>
     <string name="editor_btn_go">Gehen</string>
@@ -140,6 +153,8 @@
     <string name="settings_display_markdown_support">Markdown-Unterstützung</string>
     <string name="settings_display_block_cursor">Blockcursor</string>
     <string name="settings_display_blinking_cursor">Blinkender Cursor</string>
+    <string name="settings_display_page_nav_buttons">Blättern-Tasten (Seite auf/ab)</string>
+    <string name="settings_display_page_nav_buttons_hint">Tippflächen zum seitenweisen Blättern unten rechts im Editor, zum Korrekturlesen auf E-Ink-Readern, auf denen Wischen mühsam ist. Belegt außerdem die Hardware-Tasten Bild auf/Bild ab und Lautstärke mit dem Blättern. Jeder Druck scrollt etwa eine Bildschirmseite, ohne Animation.</string>
     <string name="settings_display_spell_check">Rechtschreibprüfung</string>
     <string name="settings_display_spell_check_language">Rechtschreibprüfungssprache</string>
     <string name="settings_display_markup">Auszeichnung</string>
@@ -163,6 +178,9 @@
     <string name="settings_timer_alert_dialog">Hinweisdialog</string>
     <string name="settings_timer_show_in_status_bar">In Statusleiste anzeigen</string>
     <string name="settings_misc_hemingway_mode">Hemingway-Modus</string>
+    <string name="settings_misc_cursor_section">Cursorposition</string>
+    <string name="settings_misc_cursor_key_mode">Position/Statistik merken nach</string>
+    <string name="settings_misc_cursor_key_mode_hint">„path“: nach genauem Dateipfad (Standard). „name“: nur nach Dateiname — bleibt beim Verschieben/Umbenennen der Notiz in einen anderen Ordner erhalten, aber zwei Notizen mit demselben Dateinamen in unterschiedlichen Ordnern teilen sich dann eine gespeicherte Position und Wortzähl-Historie.</string>
     <string name="settings_misc_language_section">Sprache</string>
     <string name="settings_misc_app_language">App-Sprache</string>
     <string name="settings_misc_documents_folder">Dokumentenordner</string>

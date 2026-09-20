@@ -93,22 +93,33 @@ object StateStore {
         else
             state.copy(favorites = state.favorites + path)
 
-    fun renamePath(state: AppState, old: String, new: String): AppState = AppState(
-        cursors   = state.cursors.mapKeys   { if (it.key == old) new else it.key },
+    // `cursors`/`daily` are excluded here — they may be keyed differently (bare filename
+    // rather than absolute path, see AppConfig.cursorKeyMode) and are remapped separately by
+    // the caller via renameStatKey/removeStatKey with the appropriately-computed key.
+    fun renamePath(state: AppState, old: String, new: String): AppState = state.copy(
         favorites = state.favorites.map     { if (it == old) new else it },
-        recent    = state.recent.map        { if (it == old) new else it },
-        daily     = state.daily.mapKeys     { if (it.key == old) new else it.key }
+        recent    = state.recent.map        { if (it == old) new else it }
     )
 
-    fun removePath(state: AppState, path: String): AppState = AppState(
-        cursors   = state.cursors.filter   { it.key != path },
+    fun removePath(state: AppState, path: String): AppState = state.copy(
         favorites = state.favorites.filter { it != path },
-        recent    = state.recent.filter    { it != path },
-        daily     = state.daily.filter     { it.key != path }
+        recent    = state.recent.filter    { it != path }
     )
 
-    fun saveCursor(state: AppState, path: String, cy: Int, cx: Int): AppState =
-        state.copy(cursors = state.cursors + (path to (cy to cx)))
+    fun saveCursor(state: AppState, key: String, cy: Int, cx: Int): AppState =
+        state.copy(cursors = state.cursors + (key to (cy to cx)))
+
+    // Renames/removes both `cursors` and `daily` under the same key — they share the same
+    // AppConfig.cursorKeyMode-dependent key (see WrithdeckViewModel.statKey).
+    fun renameStatKey(state: AppState, old: String, new: String): AppState = state.copy(
+        cursors = state.cursors.mapKeys { if (it.key == old) new else it.key },
+        daily   = state.daily.mapKeys   { if (it.key == old) new else it.key }
+    )
+
+    fun removeStatKey(state: AppState, key: String): AppState = state.copy(
+        cursors = state.cursors.filter { it.key != key },
+        daily   = state.daily.filter   { it.key != key }
+    )
 
     fun updateDaily(state: AppState, path: String, wordCount: Int, today: String): AppState {
         val fileData = state.daily.getOrDefault(path, emptyMap()).toMutableMap()

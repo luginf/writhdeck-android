@@ -50,7 +50,10 @@ data class ThemeColors(
     val fg: String = "#e8e8e8",
     val headingColor: String = "#c8a060",
     val commentColor: String = "#555555",
-    val markupColor: String = ""
+    val markupColor: String = "",
+    // Flat black-on-white UI for e-ink screens: no tinted surfaces, strong outlines.
+    // True for any scheme whose name starts with "eink" (built-in or user-defined).
+    val highContrast: Boolean = false
 )
 
 data class AppConfig(
@@ -89,6 +92,9 @@ data class AppConfig(
     val fontBold: Boolean = false,
     val blockCursor: Boolean = false,
     val cursorBlink: Boolean = false,
+    // Opt-in on-screen page up/down zones in the editor, for e-ink readers where
+    // swipe-scrolling is slow/unreliable (see the pageNavButtons overlay in EditorScreen).
+    val pageNavButtons: Boolean = false,
     val autosaveEnabled: Boolean = true,
     val autosaveInterval: Int = 1,
     val statusLeft: String = "ws filename dirty",
@@ -108,7 +114,16 @@ data class AppConfig(
     // "system" = follow the device locale; otherwise forces the app UI to a specific
     // language regardless of the device's locale ("en", "fr", "es", ...).
     val appLanguage: String = "system",
-    val headingSizes: Boolean = false
+    val headingSizes: Boolean = false,
+    // "path" (default, historical behavior): per-note cursor position is keyed by the
+    // note's absolute file path — a note moved/renamed loses its saved position. "name":
+    // keyed by the bare filename only, ignoring its folder — survives a move, but two
+    // different notes sharing the same filename in different folders share one position.
+    val cursorKeyMode: String = "path",
+    // Minimum seconds between two recomputations of the cursor_percent/cursor_chars/cursor_words
+    // status tokens (each is a scan of the document up to the cursor). 0 = on every refresh.
+    // The effective delay also grows with the measured cost of the scan (see refreshStatus).
+    val cursorStatsInterval: Int = 2
 ) {
     /** True if [filename] passes [browserFilter] (or [browserShowAll] bypasses it).
      *  Mirrors the Tcl desktop's `list-docs` filtering: an empty filter or
@@ -126,8 +141,9 @@ data class AppConfig(
 
     fun themeColors(useDark: Boolean): ThemeColors {
         val c = schemeColors()
-        return if (useDark) ThemeColors(bg = c.bg, fg = c.fg, headingColor = c.heading, commentColor = c.comment, markupColor = c.markup)
-               else         ThemeColors(bg = c.bgAlt, fg = c.fgAlt, headingColor = c.headingAlt, commentColor = c.commentAlt, markupColor = c.markupAlt)
+        val hc = scheme.startsWith("eink")
+        return if (useDark) ThemeColors(bg = c.bg, fg = c.fg, headingColor = c.heading, commentColor = c.comment, markupColor = c.markup, highContrast = hc)
+               else         ThemeColors(bg = c.bgAlt, fg = c.fgAlt, headingColor = c.headingAlt, commentColor = c.commentAlt, markupColor = c.markupAlt, highContrast = hc)
     }
 
     fun timerDurationSecs(): Int = timerDuration * 60
@@ -148,11 +164,12 @@ object IniParser {
 
     /** Keys that moved from global scope to per-profile scope (`[profiles] -> [<name>]`),
      *  aligning Android with the Tcl desktop's profile model (font, line spacing, line
-     *  numbers, dark mode and block cursor are all per-profile there too). Used by
-     *  [migrateProfileScopedKeys] to migrate existing `.ini` files written by older
-     *  versions of [write], which had these keys in `[behaviour]`/`[misc]`. */
+     *  numbers, dark mode, block cursor and the status bar zones are all per-profile
+     *  there too). Used by [migrateProfileScopedKeys] to migrate existing `.ini` files
+     *  written by older versions of [write], which had these keys in `[behaviour]`/`[misc]`. */
     private val PROFILE_SCOPED_KEYS = setOf(
-        "font_size", "font_family", "font_bold", "line_spacing", "line_numbers", "android_dark_mode", "block_cursor"
+        "font_size", "font_family", "font_bold", "line_spacing", "line_numbers", "android_dark_mode", "block_cursor",
+        "status_left", "status_center", "status_right"
     )
 
     /** `line_spacing` uses incompatible units across versions: the Tcl desktop stores a
@@ -406,6 +423,7 @@ object IniParser {
             fontBold         = bool("font_bold", false),
             blockCursor      = bool("block_cursor", false),
             cursorBlink      = bool("cursor_blink", false),
+            pageNavButtons   = bool("page_nav_buttons", false),
             autosaveEnabled  = bool("autosave_enabled", true),
             autosaveInterval = int("autosave_interval", 1).coerceAtLeast(1),
             statusLeft       = str("status_left",   "ws filename dirty"),
@@ -421,7 +439,9 @@ object IniParser {
             spellCheckEnabled = bool("spell_check", true),
             spellCheckLanguage = str("spell_check_language", "system"),
             appLanguage = str("app_language", "system"),
-            headingSizes = bool("heading_sizes", false)
+            headingSizes = bool("heading_sizes", false),
+            cursorKeyMode = str("cursor_key_mode", "path").let { if (it == "name") "name" else "path" },
+            cursorStatsInterval = int("cursor_stats_interval", 2).coerceIn(0, 60)
         )
     }
 
@@ -429,7 +449,7 @@ object IniParser {
         fun bool(b: Boolean) = if (b) "yes" else "no"
         return buildString {
             appendLine("% WrithDeck — configuration")
-            appendLine("% Schemes: default solarized gruvbox everforest nord alt01 alt02 retro")
+            appendLine("% Schemes: default solarized gruvbox everforest nord alt01 alt02 retro eink")
             appendLine()
             appendLine("= Editor =")
             appendLine("[editor]")
@@ -438,6 +458,9 @@ object IniParser {
             appendLine("= Behaviour =")
             appendLine("[behaviour]")
             appendLine("cursor_restore = yes")
+            appendLine("% cursor_key_mode: \"path\" (per-folder, default) or \"name\" (by filename only,")
+            appendLine("% ignoring its folder — survives a move but shares position across a filename clash)")
+            appendLine("cursor_key_mode = ${config.cursorKeyMode}")
             appendLine("autosave_enabled = yes")
             appendLine("autosave_interval = 1")
             appendLine("hemingway_mode = ${bool(config.hemingwayMode)}")
@@ -472,6 +495,11 @@ object IniParser {
             appendLine("app_language = ${config.appLanguage}")
             appendLine("% cursor_blink: blink the editor caret (block or thin)")
             appendLine("cursor_blink = ${bool(config.cursorBlink)}")
+            appendLine("% page_nav_buttons: on-screen page up/down zones in the editor (e-ink readers)")
+            appendLine("page_nav_buttons = ${bool(config.pageNavButtons)}")
+            appendLine("% cursor_stats_interval: seconds between two updates of the cursor_percent/cursor_chars/")
+            appendLine("% cursor_words status tokens (0 = every refresh; raise it on slow devices)")
+            appendLine("cursor_stats_interval = ${config.cursorStatsInterval}")
             appendLine()
             appendLine("= Keys =")
             appendLine("[keys]")
@@ -505,6 +533,9 @@ object IniParser {
             appendLine("line_numbers = no")
             appendLine("android_dark_mode = auto")
             appendLine("block_cursor = no")
+            appendLine("status_left = ${config.statusLeft}")
+            appendLine("status_center = ${config.statusCenter}")
+            appendLine("status_right = ${config.statusRight}")
             appendLine()
             appendLine("== novel ==")
             appendLine("[novel]")
@@ -522,6 +553,9 @@ object IniParser {
             appendLine("line_numbers = no")
             appendLine("android_dark_mode = auto")
             appendLine("block_cursor = no")
+            appendLine("status_left = ${config.statusLeft}")
+            appendLine("status_center = ${config.statusCenter}")
+            appendLine("status_right = ${config.statusRight}")
             appendLine()
             appendLine("= Schemes =")
             appendLine("[schemes]")

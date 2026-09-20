@@ -11,6 +11,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -34,6 +35,23 @@ data class DocEntry(val name: String, val path: String)
 data class StatEntry(val date: String, val words: Int)
 data class StatusBar(val left: String = "", val center: String = "", val right: String = "")
 data class TocEntry(val level: Int, val title: String, val charOffset: Int)
+data class RepetitionEntry(
+    val word: String, val line1: Int, val offset1: Int, val line2: Int, val offset2: Int, val dist: Int
+)
+data class ChapterOccurrence(
+    val title: String, val level: Int, val charOffset: Int, val words: List<Pair<String, Int>>
+)
+
+// Word distance checked in each direction - mirrors ::cfg_repetition_scope (Tcl) / the
+// hardcoded `scope` default in findRepetitions (web); no settings UI on either platform.
+private const val REPETITION_SCOPE = 100
+private val REPETITION_STOPWORDS = setOf(
+    "the", "and", "for", "are", "but", "not", "you", "all", "can", "had", "her", "was", "one", "our", "out",
+    "get", "has", "him", "his", "how", "its", "may", "new", "now", "old", "see", "two", "way", "who", "did",
+    "that", "this", "with", "from", "have", "were", "they", "their", "been", "when", "then", "than", "also",
+    "pour", "dans", "avec", "cette", "comme", "plus", "tout", "mais", "dont", "leur", "bien", "meme", "sans",
+    "sous", "tres", "aussi", "entre", "donc", "etre", "avoir", "faire", "dire", "voir", "vouloir"
+)
 
 data class WsSnapshot(
     val file: DocEntry?,
@@ -56,6 +74,7 @@ data class SettingsData(
     val fontBold: Boolean = false,
     val blockCursor: Boolean = false,
     val cursorBlink: Boolean = false,
+    val pageNavButtons: Boolean = false,
     val marginWidth: Int = 16,
     val marginHeight: Int = 16,
     val wordGoal: Int = 0,
@@ -86,7 +105,8 @@ data class SettingsData(
     val spellCheckLanguage: String = "system",
     val androidDarkMode: String = "auto",
     val appLanguage: String = "system",
-    val headingSizes: Boolean = false
+    val headingSizes: Boolean = false,
+    val cursorKeyMode: String = "path"
 )
 
 class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
@@ -227,6 +247,9 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
     private val _cursorBlink = MutableStateFlow(false)
     val cursorBlink = _cursorBlink.asStateFlow()
 
+    private val _pageNavButtons = MutableStateFlow(false)
+    val pageNavButtons = _pageNavButtons.asStateFlow()
+
     private val _spellCheckEnabled = MutableStateFlow(true)
     val spellCheckEnabled = _spellCheckEnabled.asStateFlow()
 
@@ -288,7 +311,14 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
     // Live cursor — plain var updated on every selection change; survives rotation without StateFlow overhead.
     var liveCursor: Int = 0
         private set
-    fun updateLiveCursor(offset: Int) { liveCursor = offset }
+    fun updateLiveCursor(offset: Int) { liveCursor = offset; refreshStatus() }
+
+    /** Hardware page-turn keys (page_nav_buttons) reaching the Activity while the editor has
+     *  no keyboard focus (the usual case on a touch-only e-ink reader: nothing was tapped
+     *  yet). Installed by EditorScreen while the option is active, null otherwise. Args:
+     *  keyCode, isRepeat (key repeat / key-up: consume without turning the page).
+     *  Returns true when the key is a page key that was consumed. */
+    var pageKeyHandler: ((Int, Boolean) -> Boolean)? = null
 
     // Workspace
     private val _wsActive = MutableStateFlow(1)
@@ -397,6 +427,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         _fontBold.value = config.fontBold
         _blockCursor.value = config.blockCursor
         _cursorBlink.value = config.cursorBlink
+        _pageNavButtons.value = config.pageNavButtons
         _spellCheckEnabled.value = config.spellCheckEnabled
         _spellCheckLanguage.value = config.spellCheckLanguage
         _appLanguage.value = config.appLanguage
@@ -671,6 +702,9 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             text = IniParser.patchProfileKey(text, name, "line_spacing",      IniParser.lineSpacingToIni(s.lineSpacing).toString())
             text = IniParser.patchProfileKey(text, name, "block_cursor",      b(s.blockCursor))
             text = IniParser.patchProfileKey(text, name, "android_dark_mode", s.androidDarkMode)
+            text = IniParser.patchProfileKey(text, name, "status_left",       s.statusLeft)
+            text = IniParser.patchProfileKey(text, name, "status_center",     s.statusCenter)
+            text = IniParser.patchProfileKey(text, name, "status_right",      s.statusRight)
             text = IniParser.patchKeys(text, "profile" to name)
             iniFile.writeText(text)
             config = IniParser.parse(text)
@@ -716,7 +750,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             _fileWritable.value = withContext(Dispatchers.IO) { File(entry.path).canWrite() }
             _content.value = text
             // Restore cursor — set before currentFile so remember(path, wsActive) sees it
-            val cursor = appState.cursors[entry.path]
+            val cursor = appState.cursors[statKey(entry.path)]
             _initialCursorOffset.value = if (cursor != null)
                 linecolToOffset(text, cursor.first, cursor.second) else 0
             liveCursor = _initialCursorOffset.value
@@ -725,7 +759,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             val wc = countWords(text)
             _wordCount.value = wc
             appState = StateStore.pushRecent(appState, entry.path)
-            appState = StateStore.updateDaily(appState, entry.path, wc, today())
+            appState = StateStore.updateDaily(appState, statKey(entry.path), wc, today())
             withContext(Dispatchers.IO) { StateStore.save(stateFile, appState) }
             refreshRecents()
             refreshStatus()
@@ -796,7 +830,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             if (_content.value == text) {
                 _wordCount.value = wc
                 val path = _currentFile.value?.path
-                if (path != null) appState = StateStore.updateDaily(appState, path, wc, today())
+                if (path != null) appState = StateStore.updateDaily(appState, statKey(path), wc, today())
                 refreshStatus()
             }
         }
@@ -823,6 +857,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             val renamed = withContext(Dispatchers.IO) { !dst.exists() && src.renameTo(dst) }
             if (!renamed) { _snackbarMessage.value = "Could not rename"; return@launch }
             appState = StateStore.renamePath(appState, entry.path, dst.absolutePath)
+            appState = StateStore.renameStatKey(appState, statKey(entry.path), statKey(dst.absolutePath))
             withContext(Dispatchers.IO) { StateStore.save(stateFile, appState) }
             if (_currentFile.value?.path == entry.path) {
                 _currentFile.value = DocEntry(dst.name, dst.absolutePath)
@@ -837,6 +872,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { File(entry.path).delete() }
             appState = StateStore.removePath(appState, entry.path)
+            appState = StateStore.removeStatKey(appState, statKey(entry.path))
             withContext(Dispatchers.IO) { StateStore.save(stateFile, appState) }
             if (_currentFile.value?.path == entry.path) {
                 _currentFile.value = null
@@ -903,7 +939,13 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                 _currentFile.value = DocEntry(name, uri.toString())
             }
             _content.value = text
-            _initialCursorOffset.value = 0
+            // Restore cursor when the content:// URI resolved to a real local path (same
+            // mechanism/key as openFile()) — previously always reset to 0 here, so reopening
+            // the same document through "Open with"/a file manager (rather than the in-app
+            // browser) never remembered its position even though it's tracked in `recent`.
+            val cursor = if (pathWritable) appState.cursors[statKey(resolvedPath!!)] else null
+            _initialCursorOffset.value = if (cursor != null) linecolToOffset(text, cursor.first, cursor.second) else 0
+            liveCursor = _initialCursorOffset.value
             _dirty.value = false
             _wordCount.value = countWords(text)
             _pendingExternalOpen.value = true
@@ -963,7 +1005,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (ok) {
                     _dirty.value = false
-                    appState = StateStore.updateDaily(appState, entry.path, _wordCount.value, today())
+                    appState = StateStore.updateDaily(appState, statKey(entry.path), _wordCount.value, today())
                     withContext(Dispatchers.IO) { StateStore.save(stateFile, appState) }
                     if (entry.name == "writhdeck.ini") reloadConfig()
                 } else {
@@ -1005,11 +1047,20 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Cursor ---
 
+    // AppConfig.cursorKeyMode: "path" (default) keys a saved cursor position/daily word-count
+    // entry by the note's absolute file path, exactly as before — a moved/renamed note loses
+    // both. "name" keys by the bare filename only, so a note keeps its cursor position AND
+    // its word-count history across a move/rename as long as the filename itself doesn't
+    // change; the trade-off (explicitly requested, Settings > Misc) is that two different
+    // notes sharing a filename in different folders then share one saved position/history.
+    private fun statKey(path: String): String =
+        if (config.cursorKeyMode == "name") File(path).name else path
+
     fun saveCursor(offset: Int) {
         val path = _currentFile.value?.path ?: return
         val text = _content.value
         val (cy, cx) = textOffsetToLinecol(text, offset)
-        appState = StateStore.saveCursor(appState, path, cy, cx)
+        appState = StateStore.saveCursor(appState, statKey(path), cy, cx)
         viewModelScope.launch(Dispatchers.IO) { StateStore.save(stateFile, appState) }
     }
 
@@ -1184,6 +1235,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         fontBold         = config.fontBold,
         blockCursor      = config.blockCursor,
         cursorBlink      = config.cursorBlink,
+        pageNavButtons   = config.pageNavButtons,
         marginWidth      = config.marginWidth,
         marginHeight     = config.marginHeight,
         wordGoal         = config.wordGoal,
@@ -1214,7 +1266,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         spellCheckLanguage = config.spellCheckLanguage,
         androidDarkMode   = config.androidDarkMode,
         appLanguage       = config.appLanguage,
-        headingSizes      = config.headingSizes
+        headingSizes      = config.headingSizes,
+        cursorKeyMode     = config.cursorKeyMode
     )
 
     fun applySettings(s: SettingsData) {
@@ -1226,6 +1279,7 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             fontBold         = s.fontBold,
             blockCursor      = s.blockCursor,
             cursorBlink      = s.cursorBlink,
+            pageNavButtons   = s.pageNavButtons,
             marginWidth      = s.marginWidth,
             marginHeight     = s.marginHeight,
             wordGoal         = s.wordGoal,
@@ -1256,7 +1310,8 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             spellCheckLanguage = s.spellCheckLanguage,
             androidDarkMode    = s.androidDarkMode,
             appLanguage        = s.appLanguage,
-            headingSizes       = s.headingSizes
+            headingSizes       = s.headingSizes,
+            cursorKeyMode      = s.cursorKeyMode
         )
         applyConfig()
         if (prevLanguage != s.appLanguage) _languageChanged.tryEmit(Unit)
@@ -1280,9 +1335,6 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                 "timer_sound"       to b(s.timerSound),
                 "timer_alert"       to b(s.timerAlert),
                 "chrono_show"       to b(s.chronoShow),
-                "status_left"       to s.statusLeft,
-                "status_center"     to s.statusCenter,
-                "status_right"      to s.statusRight,
                 "hemingway_mode"    to b(s.hemingwayMode),
                 "browser_filter"    to s.browserFilter,
                 "browser_show_all"  to b(s.browserShowAll),
@@ -1292,7 +1344,9 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                 "spell_check_language" to s.spellCheckLanguage,
                 "app_language"      to s.appLanguage,
                 "cursor_blink"      to b(s.cursorBlink),
-                "heading_sizes"     to b(s.headingSizes)
+                "page_nav_buttons"  to b(s.pageNavButtons),
+                "heading_sizes"     to b(s.headingSizes),
+                "cursor_key_mode"   to s.cursorKeyMode
             )
             // Profile-scoped keys (defined per `[profiles] -> [<name>]` sub-section, see
             // IniParser.write()'s default/novel template) — patched only within the
@@ -1312,6 +1366,9 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
             text = IniParser.patchProfileKey(text, activeProfile, "line_spacing", IniParser.lineSpacingToIni(s.lineSpacing).toString())
             text = IniParser.patchProfileKey(text, activeProfile, "block_cursor", b(s.blockCursor))
             text = IniParser.patchProfileKey(text, activeProfile, "android_dark_mode", s.androidDarkMode)
+            text = IniParser.patchProfileKey(text, activeProfile, "status_left", s.statusLeft)
+            text = IniParser.patchProfileKey(text, activeProfile, "status_center", s.statusCenter)
+            text = IniParser.patchProfileKey(text, activeProfile, "status_right", s.statusRight)
             // Ensure all built-in scheme sections are present (add missing ones)
             for ((name, colors) in BUILTIN_SCHEMES) {
                 if (!IniParser.hasSchemeSection(text, name)) {
@@ -1326,36 +1383,136 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun getDailyStats(): List<StatEntry> {
         val entry = _currentFile.value ?: return emptyList()
-        appState = StateStore.updateDaily(appState, entry.path, _wordCount.value, today())
+        appState = StateStore.updateDaily(appState, statKey(entry.path), _wordCount.value, today())
         withContext(Dispatchers.IO) { StateStore.save(stateFile, appState) }
-        return (appState.daily[entry.path] ?: return emptyList())
+        return (appState.daily[statKey(entry.path)] ?: return emptyList())
             .entries.sortedByDescending { it.key }
             .map { (date, cnt) -> StatEntry(date, cnt) }
     }
 
     suspend fun getWordOccurrences(): List<Pair<String, Int>> =
+        withContext(Dispatchers.Default) { countWordOccurrences(_content.value) }
+
+    // Word occurrences scoped to each TOC chapter (same char-offset slicing as
+    // computeSectionAnalysis in EditorScreen.kt), one word-frequency list per
+    // chapter. New in this port - no sort/search UI here, kept simple like the
+    // Tcl/web equivalent (chapter-occurrences-dialog / showChapterOcc).
+    suspend fun getChapterOccurrences(): List<ChapterOccurrence> =
         withContext(Dispatchers.Default) {
-            val text = _content.value
-            val counts = mutableMapOf<String, Int>()
-            for (m in Regex("[\\p{L}]+").findAll(text)) {
-                val word = m.value.lowercase()
-                if (word.length >= 3) counts[word] = (counts[word] ?: 0) + 1
+            val toc = _toc.value
+            val content = _content.value
+            if (toc.isEmpty()) return@withContext emptyList()
+            toc.mapIndexed { i, entry ->
+                val start = entry.charOffset.coerceIn(0, content.length)
+                val end = (if (i + 1 < toc.size) toc[i + 1].charOffset else content.length)
+                    .coerceIn(0, content.length)
+                ChapterOccurrence(entry.title, entry.level, entry.charOffset,
+                    countWordOccurrences(content.substring(start, end)))
             }
-            counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+        }
+
+    private fun countWordOccurrences(text: String): List<Pair<String, Int>> {
+        val counts = mutableMapOf<String, Int>()
+        for (m in Regex("[\\p{L}]+").findAll(text)) {
+            val word = m.value.lowercase()
+            if (word.length >= 3) counts[word] = (counts[word] ?: 0) + 1
+        }
+        return counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+    }
+
+    // Same word repeated within REPETITION_SCOPE words of each other - mirrors
+    // find-repetitions (Tcl) / findRepetitions (web), level-1 tier only (no
+    // optional hidden-substring tier, matching the web port which doesn't
+    // expose it via settings either).
+    suspend fun getRepetitions(): List<RepetitionEntry> =
+        withContext(Dispatchers.Default) {
+            data class Occurrence(val word: String, val line: Int, val offset: Int)
+            val words = mutableListOf<Occurrence>()
+            var lineStart = 0
+            var lineNo = 1
+            for (line in _content.value.lineSequence()) {
+                for (m in Regex("[\\p{L}\\p{N}_]+").findAll(line)) {
+                    words.add(Occurrence(m.value.lowercase(), lineNo, lineStart + m.range.first))
+                }
+                lineStart += line.length + 1
+                lineNo++
+            }
+            val reps = mutableListOf<RepetitionEntry>()
+            for (i in words.indices) {
+                val wi = words[i]
+                if (wi.word.length < 3 || wi.word in REPETITION_STOPWORDS) continue
+                val start = (i - REPETITION_SCOPE).coerceAtLeast(0)
+                for (j in start until i) {
+                    val wj = words[j]
+                    if (wj.word == wi.word) {
+                        reps.add(RepetitionEntry(wi.word, wj.line, wj.offset, wi.line, wi.offset, i - j))
+                        break
+                    }
+                }
+            }
+            reps
         }
 
     // --- Helpers ---
 
+    private var cursorStatsCc = 0
+    private var cursorStatsWc = 0
+    private var cursorStatsAt = 0L          // SystemClock.elapsedRealtime() of the last scan
+    private var cursorStatsCostMs = 0L
+    private var cursorStatsDocKey = ""
+    private var cursorStatsJob: Job? = null
+
     private fun refreshStatus() {
+        // cursor_percent/chars/words need a scan of the document up to the cursor - on a large
+        // document (see the keyboard-perf notes elsewhere in this file) that's not something to
+        // redo on every refresh unconditionally, so it's only computed at all when at least one
+        // zone actually uses one of these tokens, and only once here rather than once per zone.
+        //
+        // Even so, recomputing on every keystroke/caret move is too much on a slow device with a
+        // long document, and a percentage doesn't need to be real time: the scan runs at most once
+        // per `cursor_stats_interval` seconds (stretched to 10x the measured scan cost, so a slow
+        // device self-limits to ~10% CPU), the values in between are the cached ones, and one
+        // delayed refresh makes sure a stale value never stays on screen once the caret stops.
+        // A different document is recomputed immediately (never show another note's position).
+        val needsCursorStats = listOf(config.statusLeft, config.statusCenter, config.statusRight)
+            .any { it.contains("cursor_percent") || it.contains("cursor_chars") || it.contains("cursor_words") }
+        if (needsCursorStats) {
+            val now = SystemClock.elapsedRealtime()
+            val docKey = "${_currentFile.value?.path}:${_wsActive.value}"
+            val wait = maxOf(config.cursorStatsInterval * 1000L, cursorStatsCostMs * 10)
+            val age = now - cursorStatsAt
+            if (docKey != cursorStatsDocKey || cursorStatsAt == 0L || age >= wait) {
+                val text = _content.value
+                val end = liveCursor.coerceIn(0, text.length)
+                cursorStatsCc = end
+                cursorStatsWc = countWords(text, end)
+                cursorStatsDocKey = docKey
+                cursorStatsAt = now
+                cursorStatsCostMs = SystemClock.elapsedRealtime() - now
+            } else if (cursorStatsJob?.isActive != true) {
+                cursorStatsJob = viewModelScope.launch {
+                    delay(wait - age)
+                    cursorStatsJob = null
+                    refreshStatus()
+                }
+            }
+        }
+        val cursorCc = if (needsCursorStats) cursorStatsCc else 0
+        val cursorWc = if (needsCursorStats) cursorStatsWc else 0
         _statusBar.value = StatusBar(
-            buildStatusSegment(config.statusLeft),
-            buildStatusSegment(config.statusCenter),
-            buildStatusSegment(config.statusRight)
+            buildStatusSegment(config.statusLeft, cursorCc, cursorWc),
+            buildStatusSegment(config.statusCenter, cursorCc, cursorWc),
+            buildStatusSegment(config.statusRight, cursorCc, cursorWc)
         )
     }
 
-    // Tokens: ws filename dirty words goal timer clock readtime pages chars — unknown tokens are literal text.
-    private fun buildStatusSegment(tokens: String): String =
+    // Tokens: ws filename dirty words goal timer clock readtime pages chars
+    // cursor_percent cursor_chars cursor_words — unknown tokens are literal text.
+    // cursor_percent/chars/words mirror the desktop/TUI builds' ctrl+h "Cursor position" stat:
+    // words-before-cursor/total-words as a rounded percentage (0% on an empty document or at the
+    // very start, 100% at the very end), and the raw char/word counts from the start up to the
+    // cursor (cursorCc/cursorWc, precomputed once in refreshStatus - see the comment there).
+    private fun buildStatusSegment(tokens: String, cursorCc: Int, cursorWc: Int): String =
         tokens.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString("") { tok ->
             when (tok) {
                 "ws"       -> if (_wsDualMode.value) "[${_wsActive.value}] " else ""
@@ -1380,6 +1537,12 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
                     val p = _wordCount.value / 250
                     if (p > 0) "${p}p" else ""
                 }
+                "cursor_percent" -> {
+                    val pct = if (_wordCount.value > 0) Math.round(cursorWc * 100.0 / _wordCount.value) else 0L
+                    "$pct%"
+                }
+                "cursor_chars" -> "$cursorCc c"
+                "cursor_words" -> "$cursorWc w"
                 else       -> tok
             }
         }
@@ -1392,10 +1555,10 @@ class WrithdeckViewModel(app: Application) : AndroidViewModel(app) {
         return if (_timerActive.value) "[$display]" else " $display"
     }
 
-    private fun countWords(text: String): Int {
+    private fun countWords(text: String, end: Int = text.length): Int {
         var count = 0; var inWord = false
-        for (c in text) {
-            if (!c.isWhitespace()) { if (!inWord) count++; inWord = true } else inWord = false
+        for (i in 0 until end) {
+            if (!text[i].isWhitespace()) { if (!inWord) count++; inWord = true } else inWord = false
         }
         return count
     }

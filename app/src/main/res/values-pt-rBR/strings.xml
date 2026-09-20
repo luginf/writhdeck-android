@@ -29,6 +29,8 @@
     <string name="editor_menu_writing_stats">Estatísticas de escrita</string>
     <string name="editor_menu_structure_analysis">Análise de estrutura</string>
     <string name="editor_menu_word_frequency">Frequência de palavras</string>
+    <string name="editor_menu_repetitions">Repetições</string>
+    <string name="editor_menu_chapter_occurrences">Ocorrências por capítulo</string>
     <string name="editor_menu_file_info">Informações do arquivo</string>
     <string name="editor_menu_export_txt">Exportar como .txt</string>
     <string name="editor_menu_export_md">Exportar como .md</string>
@@ -62,6 +64,8 @@
     <string name="editor_cd_exit_distraction_free">Sair do sem distração</string>
     <string name="editor_cd_menu">Menu</string>
     <string name="editor_cd_previous">Anterior</string>
+    <string name="editor_cd_page_up">Página anterior</string>
+    <string name="editor_cd_page_down">Próxima página</string>
     <string name="editor_cd_next">Próximo</string>
     <string name="editor_cd_toggle_replace">Alternar substituição</string>
     <string name="editor_cd_close_search">Fechar busca</string>
@@ -78,6 +82,7 @@
     <string name="editor_dialog_file_info_size">Tamanho: %1$s</string>
     <string name="editor_dialog_file_info_modified">Modificado: %1$s</string>
     <string name="editor_dialog_file_info_words">Palavras: %1$d</string>
+    <string name="editor_dialog_file_info_words_no_comments">Palavras (sem comentários): %1$d</string>
     <string name="editor_dialog_file_info_characters">Caracteres: %1$d</string>
     <string name="editor_dialog_timer_finished_title">Temporizador concluído</string>
     <string name="editor_dialog_timer_finished_text">Sua sessão de escrita foi concluída.</string>
@@ -95,6 +100,14 @@
     <string name="editor_btn_cancel">Cancelar</string>
     <string name="editor_dialog_word_freq_title">Frequência de palavras</string>
     <string name="editor_dialog_word_freq_empty">Nenhuma palavra encontrada.</string>
+    <string name="editor_words_sort_count">Por número</string>
+    <string name="editor_words_sort_alpha">A-Z</string>
+    <string name="editor_words_search_hint">Buscar</string>
+    <string name="editor_dialog_repetitions_title">Repetições</string>
+    <string name="editor_dialog_repetitions_empty">Nenhuma repetição encontrada.</string>
+    <string name="editor_dialog_repetitions_distance">%1$d palavras de distância</string>
+    <string name="editor_dialog_chapter_occ_title">Ocorrências por capítulo</string>
+    <string name="editor_cd_jump_chapter">Ir para o capítulo</string>
     <string name="editor_dialog_goto_line_title">Ir para linha</string>
     <string name="editor_dialog_goto_line_label">Linha (1–%1$d)</string>
     <string name="editor_btn_go">Ir</string>
@@ -140,6 +153,8 @@
     <string name="settings_display_markdown_support">Suporte Markdown</string>
     <string name="settings_display_block_cursor">Cursor em bloco</string>
     <string name="settings_display_blinking_cursor">Cursor piscante</string>
+    <string name="settings_display_page_nav_buttons">Botões de página anterior / seguinte</string>
+    <string name="settings_display_page_nav_buttons_hint">Zonas de toque de página anterior/seguinte no canto inferior direito do editor, para revisão em leitores e-ink onde deslizar é difícil. Também associa as teclas físicas Page Up/Page Down e de volume à troca de página. Cada toque rola cerca de uma tela, sem animação.</string>
     <string name="settings_display_spell_check">Verificação ortográfica</string>
     <string name="settings_display_spell_check_language">Idioma da verificação ortográfica</string>
     <string name="settings_display_markup">Marcação</string>
@@ -163,6 +178,9 @@
     <string name="settings_timer_alert_dialog">Caixa de alerta</string>
     <string name="settings_timer_show_in_status_bar">Mostrar na barra de status</string>
     <string name="settings_misc_hemingway_mode">Modo Hemingway</string>
+    <string name="settings_misc_cursor_section">Posição do cursor</string>
+    <string name="settings_misc_cursor_key_mode">Lembrar posição/estatísticas por</string>
+    <string name="settings_misc_cursor_key_mode_hint">"path": pelo caminho exato do arquivo (padrão). "name": apenas pelo nome do arquivo — sobrevive a mover/renomear a nota para outra pasta, mas duas notas com o mesmo nome em pastas diferentes passam a compartilhar uma única posição e histórico de palavras salvos.</string>
     <string name="settings_misc_language_section">Idioma</string>
     <string name="settings_misc_app_language">Idioma do app</string>
     <string name="settings_misc_documents_folder">Pasta de documentos</string>

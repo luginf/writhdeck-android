@@ -57,5 +57,15 @@ val BUILTIN_SCHEMES: Map<String, SchemeColors> = mapOf(
         "#aaffaa","#1a661a","#00ffcc",
         "#ffffff","#000000","#e0e0e0","#333333","#d0d0d0",
         "#000000","#999999","#333333"
+    ),
+    // E-ink: pure black on pure white (and the exact inverse in dark mode), no tinted
+    // greys except the selection and the comment/markup text, which stay dark enough to
+    // hold up under e-ink dithering. Schemes whose name starts with "eink" also switch the
+    // Material UI to a flat high-contrast palette (see ThemeColors.highContrast).
+    "eink" to SchemeColors(
+        "#000000","#ffffff","#000000","#ffffff","#666666",
+        "#ffffff","#bbbbbb","#dddddd",
+        "#ffffff","#000000","#ffffff","#000000","#c0c0c0",
+        "#000000","#555555","#333333"
     )
 )

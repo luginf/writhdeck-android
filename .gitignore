@@ -1,8 +1,10 @@
 .gradle/
+.kotlin/
 archives/
 build/
 *.apk
 *.aab
+*.idsig
 *.iml
 local.properties
 .idea/

@@ -4,6 +4,7 @@ import android.app.Activity
 import com.writhdeck.app.BuildConfig
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -15,6 +16,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.SuggestionSpan
 import android.util.TypedValue
+import android.os.Build
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.Gravity
@@ -22,7 +24,10 @@ import android.view.KeyEvent as AKeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.textservice.SentenceSuggestionsInfo
 import android.view.textservice.SpellCheckerSession
 import android.view.textservice.SuggestionsInfo
@@ -37,6 +42,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,9 +93,12 @@ import com.writhdeck.app.FontManager
 import com.writhdeck.app.R
 import com.writhdeck.app.StatEntry
 import com.writhdeck.app.TocEntry
+import com.writhdeck.app.RepetitionEntry
+import com.writhdeck.app.ChapterOccurrence
 import com.writhdeck.app.WrithdeckViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -124,7 +133,53 @@ private class SpellErrorSpan(context: Context, suggestions: Array<String>) :
  *  does internally. */
 private const val BLINK_MS = 500L
 
+// A connected hardware keyboard can still leave the EditText's default
+// tap-to-focus behavior requesting the soft keyboard. Android then reserves
+// space for it (windowSoftInputMode="adjustResize") even though no panel is
+// drawn, which shifts/collapses the DynamicLayout viewport and makes the
+// text appear to vanish until back (which dismisses that phantom IME) is
+// pressed. Disabling showSoftInputOnFocus while a hardware keyboard is
+// actually present (not just slid shut) avoids ever requesting it.
+private fun hasPhysicalKeyboard(context: Context): Boolean {
+    val cfg = context.resources.configuration
+    return cfg.keyboard != Configuration.KEYBOARD_NOKEYS &&
+        cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+}
+
 private class FlingEditText(context: Context) : EditText(context) {
+    init {
+        // Autofill/Content Capture aren't useful for a plain text document either, but
+        // disabling only these two did NOT fix the keyboard-show stall below - see
+        // sendAccessibilityEventUnchecked for the actual fix and why.
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO)
+        }
+    }
+
+    // The multi-second keyboard-show stall on huge documents (atrace: ~1 `calculateBounds`
+    // call per word, ~67k-218k calls, all inside Choreographer#doFrame/traversal/
+    // Record View#draw() - i.e. Android's own rendering pipeline - is still NOT explained
+    // by this. Ported from Markor (F-Droid text editor, github.com/gsantner/markor)
+    // anyway since it's a real, harmless, validated pattern for a related problem
+    // (its own comment: "Accessibility code is blocked during rapid update events such
+    // as highlighting and some actions. This prevents errors and potential crashes.") -
+    // but verified via logging that it does NOT fix *this* stall: events do fire and are
+    // correctly gated (confirmed length() > 10000 here), yet onInitializeAccessibilityNodeInfo
+    // is never even called and the keyboard-show freeze is unchanged. So Markor's fix
+    // addresses a different scenario (many events during rapid typing/highlighting, not
+    // the one-time focus/keyboard-show stall) - keeping this is still worthwhile defensively,
+    // but the actual root cause of the keyboard-show freeze remains unidentified.
+    override fun sendAccessibilityEventUnchecked(event: android.view.accessibility.AccessibilityEvent) {
+        if (length() < 10000) {
+            super.sendAccessibilityEventUnchecked(event)
+        }
+    }
+
+    override fun getAutofillType(): Int {
+        return if (length() < 10000) super.getAutofillType() else View.AUTOFILL_TYPE_NONE
+    }
+
     private val scroller = OverScroller(context)
     var selectionChangeListener: (() -> Unit)? = null
 
@@ -178,8 +233,26 @@ private class FlingEditText(context: Context) : EditText(context) {
         invalidate()
     }
 
+    // Defensive: some IMEs can request very large getTextBeforeCursor/getTextAfterCursor
+    // windows. Not the cause of the long-document keyboard-show stall (that turned out to
+    // be Content Capture / Autofill - see the init block above), but capping this costs
+    // nothing and avoids a similar class of problem if an IME ever does request a huge
+    // window - the IME only uses this for context/prediction, never anything visible.
+    private val maxImeContextChars = 4000
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val ic = super.onCreateInputConnection(outAttrs) ?: return null
+        return object : InputConnectionWrapper(ic, true) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? =
+                super.getTextBeforeCursor(n.coerceAtMost(maxImeContextChars), flags)
+            override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? =
+                super.getTextAfterCursor(n.coerceAtMost(maxImeContextChars), flags)
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        drawPageMark(canvas)
         if (!isFocused) return
         if (blinkEnabled && !caretShown) return
         // Only a collapsed caret is drawn; a range selection uses the normal highlight.
@@ -262,6 +335,89 @@ private class FlingEditText(context: Context) : EditText(context) {
         val maxScroll = (l.height - visibleHeight).coerceAtLeast(0)
         scrollTo(scrollX, target.coerceIn(0, maxScroll))
     }
+
+    // Start offset of the line under which the "where the previous page ended" rule is
+    // drawn after a page turn (page_nav_buttons); -1 = none. Cleared by any touch, any text
+    // change, or when the option is turned off.
+    private var pageMarkOffset = -1
+    private val pageMarkPaint = Paint()
+    private val pageMarkWidthPx = (1.5f * resources.displayMetrics.density).coerceAtLeast(2f)
+
+    fun clearPageMark() {
+        if (pageMarkOffset < 0) return
+        pageMarkOffset = -1
+        invalidate()
+    }
+
+    override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
+        super.onTextChanged(text, start, lengthBefore, lengthAfter)
+        pageMarkOffset = -1
+    }
+
+    private fun drawPageMark(canvas: Canvas) {
+        val l = layout ?: return
+        if (pageMarkOffset < 0 || pageMarkOffset > length()) return
+        val line = l.getLineForOffset(pageMarkOffset)
+        // Middle of the gap between this line's glyphs and the next line's box (line_spacing).
+        val textBottom = l.getLineBaseline(line) + paint.fontMetrics.descent
+        val y = (textBottom + l.getLineBottom(line)) / 2f
+        // Subtle on purpose: the text colour at 50% over the page = a mid grey, so it guides
+        // the eye without competing with the text.
+        pageMarkPaint.color = (currentTextColor and 0x00FFFFFF) or (0x80 shl 24)
+        canvas.save()
+        canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        val w = (width - totalPaddingLeft - totalPaddingRight).toFloat()
+        canvas.drawRect(0f, y - pageMarkWidthPx / 2f, w, y + pageMarkWidthPx / 2f, pageMarkPaint)
+        canvas.restore()
+    }
+
+    /** E-reader style page turn (page_nav_buttons): scroll by about one screen, instantly
+     *  (no animation - it would only smear on e-ink), snapped to a line boundary so no
+     *  line is cut in half at the top edge. The step is 90% of the viewport, so the
+     *  seam keeps some overlap: down snaps to the line at-or-above the target and up to
+     *  the line at-or-below it, so neither direction can overshoot that 90%.
+     *  The caret follows to the first visible line when the turn left it off-screen, so
+     *  the saved cursor position (restored on reopen) tracks where the user has read to. */
+    fun pageScroll(direction: Int) {
+        val l = layout ?: return
+        val visibleHeight = height - totalPaddingTop - totalPaddingBottom
+        if (visibleHeight <= 0 || l.lineCount == 0) return
+        val maxScroll = (l.height - visibleHeight).coerceAtLeast(0)
+        scroller.abortAnimation()
+        val oldY = scrollY
+        val raw = scrollY + direction * (visibleHeight * 0.9f).toInt()
+        val line = l.getLineForVertical(raw.coerceIn(0, l.height))
+        var target = l.getLineTop(line)
+        if (direction < 0 && target < raw && line + 1 < l.lineCount) target = l.getLineTop(line + 1)
+        if (direction > 0 && target <= scrollY) target = raw   // degenerate (one huge line)
+        val newY = target.coerceIn(0, maxScroll)
+        if (newY != oldY) {
+            // Boundary of what was on screen before the turn, drawn as a rule so the eye can
+            // find its place again (page turns are not line-exact): the bottom of the last
+            // fully visible line when going down, of the line just above the old view when
+            // going up. Both stay inside the new view thanks to the 10% overlap.
+            var oldFirst = l.getLineForVertical(oldY)
+            if (l.getLineTop(oldFirst) < oldY) oldFirst++
+            // "Last visible line" = its baseline is on screen, not its whole line box: the
+            // extra line_spacing below it (and a descender) may be cut while the text is
+            // perfectly readable, and the eye counts that line as seen.
+            var oldLast = l.getLineForVertical(oldY + visibleHeight)
+            if (l.getLineBaseline(oldLast) > oldY + visibleHeight) oldLast--
+            val markLine = if (direction > 0) oldLast else oldFirst - 1
+            pageMarkOffset = if (markLine in 0 until l.lineCount) l.getLineStart(markLine) else -1
+            scrollTo(scrollX, newY)
+        }
+
+        // Line index of the first/last fully visible lines after the turn.
+        var first = l.getLineForVertical(newY)
+        if (l.getLineTop(first) < newY && first + 1 < l.lineCount) first++
+        val last = l.getLineForVertical(newY + visibleHeight)
+        if (selectionStart == selectionEnd) {
+            val caretLine = l.getLineForOffset(selectionStart)
+            if (caretLine < first || caretLine > last) setSelection(l.getLineStart(first))
+        }
+    }
+
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
             if (hasSelection()) return false
@@ -276,8 +432,9 @@ private class FlingEditText(context: Context) : EditText(context) {
     })
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && !scroller.isFinished) {
-            scroller.abortAnimation()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (!scroller.isFinished) scroller.abortAnimation()
+            clearPageMark()
         }
         gestureDetector.onTouchEvent(event)
         return super.onTouchEvent(event)
@@ -578,6 +735,15 @@ fun formatTimer(seconds: Int, active: Boolean): String {
     return if (active) "[$display]" else " $display"
 }
 
+// Word count skipping every line that starts with the comment marker -
+// mirrors words-no-comments (Tcl) / wordCountNoComments (web).
+fun countWordsNoComments(content: String, commentMarker: String): Int {
+    if (commentMarker.isEmpty()) return content.split(Regex("\\s+")).count { it.isNotEmpty() }
+    return content.lineSequence()
+        .filterNot { it.startsWith(commentMarker) }
+        .sumOf { line -> line.split(Regex("\\s+")).count { it.isNotEmpty() } }
+}
+
 data class SectionAnalysis(val level: Int, val title: String, val words: Int, val pct: Float)
 
 fun computeSectionAnalysis(toc: List<TocEntry>, content: String): List<SectionAnalysis> {
@@ -632,14 +798,19 @@ private const val MENU_ID_UNDERLINE = Menu.FIRST + 7
 private const val MENU_ID_STRIKE = Menu.FIRST + 8
 private const val MENU_ID_SPELLCHECK = Menu.FIRST + 9
 
+// Note: does NOT include the IME-follow bottom padding (effMarginHeightPx + the live
+// keyboard-animation inset) - that value changes every animation frame while the
+// keyboard shows/hides, and folding it in here would defeat the `lastStyle` equality
+// guard below, re-running the expensive typeface/size/spacing calls on every frame
+// (see the dedicated extraBottomPadPx handling in the AndroidView's `update` block).
 private data class EditorStyle(
     val fgColor: Int, val bgColor: Int, val fontSizeSp: Float, val lineSpacingMult: Float,
-    val padX: Int, val padY: Int, val padBottom: Int, val writable: Boolean, val hemingway: Boolean,
+    val padX: Int, val padY: Int, val writable: Boolean, val hemingway: Boolean,
     val fontFamily: String, val fontBold: Boolean, val blockCursor: Boolean, val cursorBlink: Boolean,
     val spellCheckEnabled: Boolean
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings: () -> Unit = {}) {
     val content by vm.content.collectAsStateWithLifecycle()
@@ -669,6 +840,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     val fontBold by vm.fontBold.collectAsStateWithLifecycle()
     val blockCursor by vm.blockCursor.collectAsStateWithLifecycle()
     val cursorBlink by vm.cursorBlink.collectAsStateWithLifecycle()
+    val pageNavButtons by vm.pageNavButtons.collectAsStateWithLifecycle()
     val spellCheckEnabled by vm.spellCheckEnabled.collectAsStateWithLifecycle()
     val spellCheckLanguage by vm.spellCheckLanguage.collectAsStateWithLifecycle()
     val lineSpacing by vm.lineSpacing.collectAsStateWithLifecycle()
@@ -769,7 +941,11 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     val spellCheckCookies = remember { arrayOf(IntArray(0)) }
     @Suppress("UNCHECKED_CAST")
     val originalKeyListener = remember { arrayOfNulls<android.text.method.KeyListener>(1) }
-    val lastStyle = remember { arrayOf(EditorStyle(0, 0, 0f, 0f, -1, -1, -1, true, false, "", false, false, false, true)) }
+    val lastStyle = remember { arrayOf(EditorStyle(0, 0, 0f, 0f, -1, -1, true, false, "", false, false, false, true)) }
+    // Last applied IME-follow bottom padding delta - tracked separately from lastStyle
+    // (see EditorStyle's comment) so the keyboard animation only ever triggers a plain
+    // setPadding, never the expensive style block.
+    val lastExtraBottomPad = remember { intArrayOf(-1) }
     val hemingwayFilter = remember {
         android.text.InputFilter { _, start, end, dest, dstart, dend ->
             if (dend - dstart > end - start) dest.subSequence(dstart, dend) else null
@@ -856,6 +1032,23 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     var tocPinned by rememberSaveable { mutableStateOf(false) }
 
     var showFind by remember { mutableStateOf(false) }
+
+    // Hardware page keys when the EditText has no focus (see WrithdeckViewModel.pageKeyHandler);
+    // when it does, the same keys are handled by its key listener below.
+    DisposableEffect(pageNavButtons, typewriterMode, showFind, cmdMode) {
+        vm.pageKeyHandler = if (pageNavButtons && !typewriterMode && !showFind && !cmdMode) {
+            { keyCode, isRepeat ->
+                val dir = when (keyCode) {
+                    AKeyEvent.KEYCODE_PAGE_DOWN, AKeyEvent.KEYCODE_VOLUME_DOWN -> 1
+                    AKeyEvent.KEYCODE_PAGE_UP, AKeyEvent.KEYCODE_VOLUME_UP -> -1
+                    else -> 0
+                }
+                if (dir != 0 && !isRepeat) (editorRef.value as? FlingEditText)?.pageScroll(dir)
+                dir != 0
+            }
+        } else null
+        onDispose { vm.pageKeyHandler = null }
+    }
     var findReplace by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var replaceText by remember { mutableStateOf("") }
@@ -868,12 +1061,18 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     var showStats by remember { mutableStateOf(false) }
     var showWords by remember { mutableStateOf(false) }
     var showAnalyse by remember { mutableStateOf(false) }
+    var showReps by remember { mutableStateOf(false) }
+    var showChapterOcc by remember { mutableStateOf(false) }
     var showFileInfo by remember { mutableStateOf(false) }
     var showGotoLine by remember { mutableStateOf(false) }
     var gotoLineValue by remember { mutableStateOf("") }
     var statsData by remember { mutableStateOf<List<StatEntry>>(emptyList()) }
     var wordsData by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
     var analyseData by remember { mutableStateOf<List<SectionAnalysis>>(emptyList()) }
+    var repsData by remember { mutableStateOf<List<RepetitionEntry>>(emptyList()) }
+    var chapterOccData by remember { mutableStateOf<List<ChapterOccurrence>>(emptyList()) }
+    var wordsSortAlpha by remember(showWords) { mutableStateOf(false) }
+    var wordsSearch by remember(showWords) { mutableStateOf("") }
 
     val searchMatches = remember(findQuery, content) {
         if (findQuery.length < 2) emptyList()
@@ -1340,6 +1539,15 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                 text = { Text(stringResource(R.string.editor_menu_word_frequency), fontFamily = FontFamily.Monospace) },
                 onClick = { showMenu = false; scope.launch { wordsData = vm.getWordOccurrences(); showWords = true } }
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.editor_menu_repetitions), fontFamily = FontFamily.Monospace) },
+                onClick = { showMenu = false; scope.launch { repsData = vm.getRepetitions(); showReps = true } }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.editor_menu_chapter_occurrences), fontFamily = FontFamily.Monospace) },
+                enabled = toc.isNotEmpty(),
+                onClick = { showMenu = false; scope.launch { chapterOccData = vm.getChapterOccurrences(); showChapterOcc = true } }
+            )
         }
         DropdownMenuItem(
             text = { Text(stringResource(R.string.editor_menu_file_info), fontFamily = FontFamily.Monospace) },
@@ -1498,7 +1706,26 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
         // the last line can be scrolled up clear of the keyboard, without leaving a
         // visible blank band (which happens if this overshoots) or being unreachable
         // (if omitted entirely).
-        val extraBottomPadPx = (WindowInsets.ime.getBottom(density) -
+        //
+        // WindowInsets.ime animates every frame while the keyboard shows/hides. Reading
+        // .getBottom() directly here (as before) recomposes this whole composable - and
+        // re-runs the AndroidView's `update` block below, forcing a native setPadding on
+        // the EditText - on every single one of those frames (~20-30 times per
+        // transition). `snapshotFlow` reads the live value from a coroutine instead of
+        // composition, so only the final `.debounce(120)` emission (once the animation
+        // has been still for 120ms, i.e. once it settles) updates `settledImeBottomPx` -
+        // one recomposition/setPadding per transition instead of one per frame. Markor
+        // (github.com/gsantner/markor - a plain View-based editor, no Compose/AndroidView
+        // interop) never faces this at all: `adjustResize` there resizes the whole
+        // Activity once, natively, with nothing to keep in sync frame-by-frame.
+        val imeInsets = WindowInsets.ime
+        var settledImeBottomPx by remember { mutableIntStateOf(imeInsets.getBottom(density)) }
+        LaunchedEffect(imeInsets, density) {
+            snapshotFlow { imeInsets.getBottom(density) }
+                .debounce(120)
+                .collect { settledImeBottomPx = it }
+        }
+        val extraBottomPadPx = (settledImeBottomPx -
             with(density) { padding.calculateBottomPadding().roundToPx() }).coerceAtLeast(0)
         Box(modifier = Modifier.fillMaxSize().background(editorBg).padding(padding)) {
 
@@ -1544,6 +1771,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                     FlingEditText(ctx).apply {
                         inputType = BASE_INPUT_TYPE
                         imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN
+                        showSoftInputOnFocus = !hasPhysicalKeyboard(ctx)
                         typeface = FontManager.resolveTypeface(vm.fontDirs, fontFamily, if (fontBold) Typeface.BOLD else Typeface.NORMAL)
                         gravity = Gravity.TOP or Gravity.START
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -1594,6 +1822,8 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                     }.also { editorRef.value = it }
                 },
                 update = { editText ->
+                    editText.showSoftInputOnFocus = !hasPhysicalKeyboard(editText.context)
+                    if (!pageNavButtons) editText.clearPageMark()
                     // Only reset text when switching to a different file or workspace.
                     val fileKey = "${currentFile?.path}:${wsActive}"
                     if (editText.tag != fileKey) {
@@ -1605,10 +1835,11 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                     }
                     // Guard all layout-invalidating calls — avoids scroll jank from timer recompositions.
                     val newStyle = EditorStyle(editorFgInt, editorBgInt, fontSize.toFloat(), lineSpacing,
-                                               effMarginWidthPx, effMarginHeightPx, effMarginHeightPx + extraBottomPadPx,
+                                               effMarginWidthPx, effMarginHeightPx,
                                                fileWritable || isScratchpad, hemingwayActive,
                                                fontFamily, fontBold, blockCursor, cursorBlink, spellCheckEnabled)
-                    if (lastStyle[0] != newStyle) {
+                    val styleChanged = lastStyle[0] != newStyle
+                    if (styleChanged) {
                         editText.setTextColor(newStyle.fgColor)
                         if (newStyle.fontFamily != lastStyle[0].fontFamily || newStyle.fontBold != lastStyle[0].fontBold) {
                             editText.typeface = FontManager.resolveTypeface(vm.fontDirs, newStyle.fontFamily,
@@ -1616,7 +1847,6 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                         }
                         editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, newStyle.fontSizeSp)
                         editText.setLineSpacing(0f, newStyle.lineSpacingMult)
-                        editText.setPadding(newStyle.padX, newStyle.padY, newStyle.padX, newStyle.padBottom)
                         if (newStyle.spellCheckEnabled != lastStyle[0].spellCheckEnabled) {
                             editText.inputType = if (newStyle.spellCheckEnabled) BASE_INPUT_TYPE
                                 else BASE_INPUT_TYPE or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -1632,6 +1862,15 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                         editText.setBlockCursor(newStyle.blockCursor, newStyle.fgColor, newStyle.bgColor)
                         editText.setCursorBlink(newStyle.cursorBlink)
                         lastStyle[0] = newStyle
+                    }
+                    // IME-follow bottom padding: isolated from the style block above so the
+                    // keyboard show/hide animation (which recomposes this every frame via
+                    // extraBottomPadPx) only ever costs a plain setPadding, never a full
+                    // typeface/size/spacing re-application - the difference that fixes the
+                    // jank on long documents (see EditorStyle's comment).
+                    if (styleChanged || lastExtraBottomPad[0] != extraBottomPadPx) {
+                        editText.setPadding(newStyle.padX, newStyle.padY, newStyle.padX, newStyle.padY + extraBottomPadPx)
+                        lastExtraBottomPad[0] = extraBottomPadPx
                     }
 
                     // Long-press / right-click text menu — formatting items mirror the "≡"
@@ -1676,6 +1915,26 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
 
                     // Update key handler with current compose state values
                     keyHandlerRef[0] = handler@{ keyCode, event ->
+                        // Hardware page-turn keys (page_nav_buttons, opt-in): PageUp/PageDown and
+                        // the volume rocker, as found on many e-ink readers, do the same page turn
+                        // as the on-screen zones. Both ACTION_DOWN and ACTION_UP are consumed
+                        // (else the system still shows the volume UI / handles the release), key
+                        // repeat is ignored (holding the key must not race through the document).
+                        // Same gating as the on-screen zones; also skipped in command mode,
+                        // which swallows every key itself.
+                        if (pageNavButtons && !typewriterMode && !cmdMode) {
+                            val pageDir = when (keyCode) {
+                                AKeyEvent.KEYCODE_PAGE_DOWN, AKeyEvent.KEYCODE_VOLUME_DOWN -> 1
+                                AKeyEvent.KEYCODE_PAGE_UP, AKeyEvent.KEYCODE_VOLUME_UP -> -1
+                                else -> 0
+                            }
+                            if (pageDir != 0) {
+                                if (event.action == AKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                                    (editorRef.value as? FlingEditText)?.pageScroll(pageDir)
+                                }
+                                return@handler true
+                            }
+                        }
                         if (event.action != AKeyEvent.ACTION_DOWN) return@handler false
                         val ctrl = event.isCtrlPressed
                         when {
@@ -1757,8 +2016,13 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                         }
                     }
 
-                    // Typewriter mode: re-dim + re-centre on cursor movement alone (no text change).
+                    // Cursor moved without a text change (arrow keys, tap, selection drag) -
+                    // afterTextChanged (which normally drives vm.updateLiveCursor) doesn't fire for
+                    // this, so cursor_percent/cursor_chars/cursor_words in the status bar would
+                    // otherwise go stale until the next keystroke. Also re-dims + re-centres for
+                    // typewriter mode, as before.
                     editText.selectionChangeListener = {
+                        vm.updateLiveCursor(editText.selectionStart)
                         if (typewriterMode) {
                             editText.editableText?.let {
                                 applyTypewriterDimming(it, content, editText.selectionStart, true, cmtColorInt)
@@ -1769,6 +2033,36 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                 },
                 modifier = Modifier.fillMaxSize().weight(1f)
             )
+            }
+
+            // Reading aid for e-ink readers (page_nav_buttons, opt-in): two large, faint tap
+            // zones at the bottom right, like the "next screen" zone of the Kai Chronicles
+            // reader, plus a matching "previous screen" one for proofreading. No ripple or
+            // animation (e-ink). Hidden while the find bar covers the bottom edge, and in
+            // typewriter mode (which re-centres the caret line and would fight the scroll).
+            if (pageNavButtons && !showFind && !typewriterMode) {
+                Column(modifier = Modifier.align(Alignment.BottomEnd)) {
+                    val pageKeyTint = editorFg.copy(alpha = if (themeColors.highContrast) 0.8f else 0.4f)
+                    for (dir in intArrayOf(-1, 1)) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 88.dp, height = 72.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { (editorRef.value as? FlingEditText)?.pageScroll(dir) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (dir < 0) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = stringResource(
+                                    if (dir < 0) R.string.editor_cd_page_up else R.string.editor_cd_page_down),
+                                tint = pageKeyTint,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (distractionFree) {
@@ -1898,7 +2192,14 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     if (showToc) {
         val tocListState = rememberLazyListState()
         val tocFocusRequester = remember { FocusRequester() }
-        var tocFocusedIndex by remember(showToc) { mutableIntStateOf(-1) }
+        // Preselect the chapter covering the editor's cursor position (last
+        // heading whose charOffset is <= the cursor) - mirrors the Tcl/web
+        // "current chapter" highlight, adapted to this modal sheet: since
+        // editing is blocked while it's open, a one-time snapshot on open
+        // (rather than a live-updating highlight) is enough.
+        var tocFocusedIndex by remember(showToc) {
+            mutableIntStateOf(toc.indexOfLast { it.charOffset <= vm.liveCursor })
+        }
         val tocScope = rememberCoroutineScope()
 
         fun tocMove(delta: Int) {
@@ -1915,7 +2216,10 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
         }
 
         LaunchedEffect(showToc) {
-            if (showToc) tocFocusRequester.requestFocus()
+            if (showToc) {
+                tocFocusRequester.requestFocus()
+                if (tocFocusedIndex > 0) tocListState.scrollToItem(tocFocusedIndex)
+            }
         }
 
         ModalBottomSheet(onDismissRequest = { showToc = false }) {
@@ -2029,6 +2333,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                     Text(stringResource(R.string.editor_dialog_file_info_size, sizeStr), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.editor_dialog_file_info_modified, dateStr), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.editor_dialog_file_info_words, wordCount), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.editor_dialog_file_info_words_no_comments, countWordsNoComments(content, commentMarker)), style = MaterialTheme.typography.bodyMedium)
                     Text(stringResource(R.string.editor_dialog_file_info_characters, content.length), style = MaterialTheme.typography.bodyMedium)
                 }
             },
@@ -2112,6 +2417,22 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
     }
 
     if (BuildConfig.FULL_VERSION && showWords) {
+        // Sort toggle (count desc, the ViewModel's own order / alphabetical) plus a
+        // search field that scrolls to the closest match - prefix first, substring
+        // fallback - mirrors wodlg-sort/wodlg-search in the Tcl port (src/analysis.tcl).
+        val sortedWords = remember(wordsData, wordsSortAlpha) {
+            if (wordsSortAlpha) wordsData.sortedBy { it.first } else wordsData
+        }
+        val wordsListState = rememberLazyListState()
+        val wordsMatchIndex = remember(wordsSearch, sortedWords) {
+            val needle = wordsSearch.trim().lowercase()
+            if (needle.isEmpty()) -1
+            else sortedWords.indexOfFirst { it.first.startsWith(needle) }
+                .let { if (it >= 0) it else sortedWords.indexOfFirst { w -> w.first.contains(needle) } }
+        }
+        LaunchedEffect(wordsMatchIndex) {
+            if (wordsMatchIndex >= 0) wordsListState.animateScrollToItem(wordsMatchIndex)
+        }
         AlertDialog(
             onDismissRequest = { showWords = false },
             title = { Text(stringResource(R.string.editor_dialog_word_freq_title), fontFamily = FontFamily.Monospace) },
@@ -2120,16 +2441,40 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                     Text(stringResource(R.string.editor_dialog_word_freq_empty), fontFamily = FontFamily.Monospace,
                          color = colorScheme.onSurfaceVariant)
                 } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
-                        itemsIndexed(wordsData) { idx, (word, count) ->
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${idx + 1}. $word", fontFamily = FontFamily.Monospace,
-                                     style = MaterialTheme.typography.bodyMedium)
-                                Text("$count", fontFamily = FontFamily.Monospace,
-                                     style = MaterialTheme.typography.bodyMedium, color = colorScheme.primary)
+                    Column {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 8.dp)) {
+                            FilterChip(
+                                selected = !wordsSortAlpha,
+                                onClick = { wordsSortAlpha = false },
+                                label = { Text(stringResource(R.string.editor_words_sort_count), fontFamily = FontFamily.Monospace) }
+                            )
+                            FilterChip(
+                                selected = wordsSortAlpha,
+                                onClick = { wordsSortAlpha = true },
+                                label = { Text(stringResource(R.string.editor_words_sort_alpha), fontFamily = FontFamily.Monospace) }
+                            )
+                        }
+                        OutlinedTextField(
+                            value = wordsSearch,
+                            onValueChange = { wordsSearch = it },
+                            singleLine = true,
+                            label = { Text(stringResource(R.string.editor_words_search_hint)) },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        )
+                        LazyColumn(state = wordsListState, modifier = Modifier.heightIn(max = 340.dp)) {
+                            itemsIndexed(sortedWords) { idx, (word, count) ->
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(word, fontFamily = FontFamily.Monospace,
+                                         style = MaterialTheme.typography.bodyMedium,
+                                         color = if (idx == wordsMatchIndex) colorScheme.primary else Color.Unspecified)
+                                    Text("$count", fontFamily = FontFamily.Monospace,
+                                         style = MaterialTheme.typography.bodyMedium, color = colorScheme.primary)
+                                }
+                                if (idx < sortedWords.lastIndex) HorizontalDivider()
                             }
-                            if (idx < wordsData.lastIndex) HorizontalDivider()
                         }
                     }
                 }
@@ -2226,5 +2571,154 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
             },
             confirmButton = { TextButton(onClick = { showAnalyse = false }) { Text(stringResource(R.string.editor_btn_close)) } }
         )
+    }
+
+    if (BuildConfig.FULL_VERSION && showReps) {
+        val repListState = rememberLazyListState()
+        // Row nearest the editor's current line, if known - opens the list
+        // already scrolled near where the user is writing instead of at the
+        // top (mirrors the Tcl/web repetitions-dialog centering).
+        val bestRepIndex = remember(showReps, repsData) {
+            if (repsData.isEmpty()) -1 else {
+                val curLine = content.substring(0, vm.liveCursor.coerceIn(0, content.length)).count { it == '\n' } + 1
+                repsData.indices.minByOrNull { kotlin.math.abs(repsData[it].line1 - curLine) } ?: -1
+            }
+        }
+        LaunchedEffect(showReps, bestRepIndex) {
+            if (showReps && bestRepIndex >= 0) {
+                repListState.scrollToItem(bestRepIndex)
+                val info = repListState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == bestRepIndex }
+                if (item != null) {
+                    val target = (info.viewportSize.height / 2 - item.size / 2).coerceAtLeast(0)
+                    repListState.scrollToItem(bestRepIndex, -target)
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showReps = false },
+            title = { Text(stringResource(R.string.editor_dialog_repetitions_title), fontFamily = FontFamily.Monospace) },
+            text = {
+                if (repsData.isEmpty()) {
+                    Text(stringResource(R.string.editor_dialog_repetitions_empty), fontFamily = FontFamily.Monospace,
+                         color = colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(state = repListState, modifier = Modifier.heightIn(max = 400.dp)) {
+                        itemsIndexed(repsData) { idx, rep ->
+                            Column(modifier = Modifier.fillMaxWidth()
+                                .clickable {
+                                    editorRef.value?.setSelection(rep.offset1.coerceIn(0, content.length))
+                                    showReps = false
+                                }
+                                .padding(vertical = 6.dp)) {
+                                Text(rep.word, fontFamily = FontFamily.Monospace,
+                                     style = MaterialTheme.typography.bodyMedium)
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("L${rep.line1} -> L${rep.line2}", fontFamily = FontFamily.Monospace,
+                                         style = MaterialTheme.typography.bodySmall, color = colorScheme.primary)
+                                    Text(stringResource(R.string.editor_dialog_repetitions_distance, rep.dist),
+                                         fontFamily = FontFamily.Monospace,
+                                         style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (idx < repsData.lastIndex) HorizontalDivider()
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showReps = false }) { Text(stringResource(R.string.editor_btn_close)) } }
+        )
+    }
+
+    // Word occurrences per chapter, reusing the same TOC-based chapter split as
+    // Structure analysis. No sort/search here (kept simple, per the Tcl/web port).
+    // The jump icon opens a chapter picker that scrolls this dialog's own list to
+    // the selected chapter - the mobile equivalent of the Tcl port's F11 side
+    // panel (no F11 key / desktop side panel on Android).
+    if (BuildConfig.FULL_VERSION && showChapterOcc && chapterOccData.isNotEmpty()) {
+        val chapterOccListState = rememberLazyListState()
+        var showChapterPicker by remember(showChapterOcc) { mutableStateOf(false) }
+        data class ChapterRow(val isHeading: Boolean, val title: String, val word: String, val count: Int)
+        val chapterRows = remember(chapterOccData) {
+            val rows = mutableListOf<ChapterRow>()
+            chapterOccData.forEach { ch ->
+                rows.add(ChapterRow(true, ch.title, "", 0))
+                ch.words.forEach { (word, count) -> rows.add(ChapterRow(false, "", word, count)) }
+            }
+            rows
+        }
+        val chapterRowIndex = remember(chapterOccData) {
+            var i = 0
+            chapterOccData.map { ch -> val idx = i; i += 1 + ch.words.size; idx }
+        }
+        val chapterOccScope = rememberCoroutineScope()
+        fun jumpToChapter(chapterIdx: Int) {
+            showChapterPicker = false
+            val rowIdx = chapterRowIndex.getOrNull(chapterIdx) ?: return
+            chapterOccScope.launch {
+                chapterOccListState.scrollToItem(rowIdx)
+                val info = chapterOccListState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == rowIdx }
+                if (item != null) {
+                    val target = (info.viewportSize.height / 2 - item.size / 2).coerceAtLeast(0)
+                    chapterOccListState.scrollToItem(rowIdx, -target)
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showChapterOcc = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(R.string.editor_dialog_chapter_occ_title), fontFamily = FontFamily.Monospace)
+                    IconButton(onClick = { showChapterPicker = true }) {
+                        Icon(Icons.Filled.List, contentDescription = stringResource(R.string.editor_cd_jump_chapter))
+                    }
+                }
+            },
+            text = {
+                LazyColumn(state = chapterOccListState, modifier = Modifier.heightIn(max = 400.dp)) {
+                    itemsIndexed(chapterRows) { idx, row ->
+                        if (row.isHeading) {
+                            Text(row.title, fontFamily = FontFamily.Monospace,
+                                 style = MaterialTheme.typography.bodyMedium,
+                                 fontWeight = FontWeight.Bold, color = colorScheme.primary,
+                                 modifier = Modifier.padding(top = if (idx == 0) 0.dp else 12.dp, bottom = 4.dp))
+                        } else {
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(row.word, fontFamily = FontFamily.Monospace,
+                                     style = MaterialTheme.typography.bodySmall)
+                                Text("${row.count}", fontFamily = FontFamily.Monospace,
+                                     style = MaterialTheme.typography.bodySmall, color = colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showChapterOcc = false }) { Text(stringResource(R.string.editor_btn_close)) } }
+        )
+        if (showChapterPicker) {
+            AlertDialog(
+                onDismissRequest = { showChapterPicker = false },
+                title = { Text(stringResource(R.string.editor_toc_title), fontFamily = FontFamily.Monospace) },
+                text = {
+                    LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
+                        itemsIndexed(chapterOccData) { idx, ch ->
+                            Text(
+                                text = ch.title,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { jumpToChapter(idx) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp)
+                            )
+                            if (idx < chapterOccData.lastIndex) HorizontalDivider()
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showChapterPicker = false }) { Text(stringResource(R.string.editor_btn_close)) } }
+            )
+        }
     }
 }

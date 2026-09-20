@@ -270,6 +270,13 @@ private fun DisplayTab(s: SettingsData, onChange: (SettingsData) -> Unit) {
     SwitchSettingRow(stringResource(R.string.settings_display_heading_sizes), s.headingSizes) { onChange(s.copy(headingSizes = it)) }
     SwitchSettingRow(stringResource(R.string.settings_display_block_cursor), s.blockCursor) { onChange(s.copy(blockCursor = it)) }
     SwitchSettingRow(stringResource(R.string.settings_display_blinking_cursor), s.cursorBlink) { onChange(s.copy(cursorBlink = it)) }
+    SwitchSettingRow(stringResource(R.string.settings_display_page_nav_buttons), s.pageNavButtons) { onChange(s.copy(pageNavButtons = it)) }
+    Text(
+        stringResource(R.string.settings_display_page_nav_buttons_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+    )
     SwitchSettingRow(stringResource(R.string.settings_display_spell_check), s.spellCheckEnabled) { onChange(s.copy(spellCheckEnabled = it)) }
     DropdownSettingRow(stringResource(R.string.settings_display_spell_check_language), s.spellCheckLanguage, spellCheckLanguageOptions()) {
         onChange(s.copy(spellCheckLanguage = it))
@@ -471,6 +478,17 @@ private fun MiscTab(s: SettingsData, vm: WrithdeckViewModel, onEditIni: () -> Un
     var showFolderPicker by remember { mutableStateOf(false) }
 
     SwitchSettingRow(stringResource(R.string.settings_misc_hemingway_mode), s.hemingwayMode) { onChange(s.copy(hemingwayMode = it)) }
+
+    SettingsSection(stringResource(R.string.settings_misc_cursor_section))
+    DropdownSettingRow(stringResource(R.string.settings_misc_cursor_key_mode), s.cursorKeyMode, listOf("path", "name")) {
+        onChange(s.copy(cursorKeyMode = it))
+    }
+    Text(
+        stringResource(R.string.settings_misc_cursor_key_mode_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+    )
 
     SettingsSection(stringResource(R.string.settings_misc_language_section))
     DropdownSettingRow(stringResource(R.string.settings_misc_app_language), s.appLanguage, listOf("system", "en", "fr", "es", "de", "pt-BR")) {

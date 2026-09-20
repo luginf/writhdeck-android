@@ -29,6 +29,8 @@
     <string name="editor_menu_writing_stats">Writing stats</string>
     <string name="editor_menu_structure_analysis">Structure analysis</string>
     <string name="editor_menu_word_frequency">Word frequency</string>
+    <string name="editor_menu_repetitions">Repetitions</string>
+    <string name="editor_menu_chapter_occurrences">Occurrences by chapter</string>
     <string name="editor_menu_file_info">File info</string>
     <string name="editor_menu_export_txt">Export as .txt</string>
     <string name="editor_menu_export_md">Export as .md</string>
@@ -65,6 +67,8 @@
     <string name="editor_cd_exit_distraction_free">Exit distraction-free</string>
     <string name="editor_cd_menu">Menu</string>
     <string name="editor_cd_previous">Previous</string>
+    <string name="editor_cd_page_up">Page up</string>
+    <string name="editor_cd_page_down">Page down</string>
     <string name="editor_cd_next">Next</string>
     <string name="editor_cd_toggle_replace">Toggle replace</string>
     <string name="editor_cd_close_search">Close search</string>
@@ -81,6 +85,7 @@
     <string name="editor_dialog_file_info_size">Size: %1$s</string>
     <string name="editor_dialog_file_info_modified">Modified: %1$s</string>
     <string name="editor_dialog_file_info_words">Words: %1$d</string>
+    <string name="editor_dialog_file_info_words_no_comments">Words (no comments): %1$d</string>
     <string name="editor_dialog_file_info_characters">Characters: %1$d</string>
     <string name="editor_dialog_timer_finished_title">Timer finished</string>
     <string name="editor_dialog_timer_finished_text">Your writing session is complete.</string>
@@ -98,6 +103,14 @@
     <string name="editor_btn_cancel">Cancel</string>
     <string name="editor_dialog_word_freq_title">Word frequency</string>
     <string name="editor_dialog_word_freq_empty">No words found.</string>
+    <string name="editor_words_sort_count">By count</string>
+    <string name="editor_words_sort_alpha">A-Z</string>
+    <string name="editor_words_search_hint">Search</string>
+    <string name="editor_dialog_repetitions_title">Repetitions</string>
+    <string name="editor_dialog_repetitions_empty">No repetitions found.</string>
+    <string name="editor_dialog_repetitions_distance">%1$d words apart</string>
+    <string name="editor_dialog_chapter_occ_title">Occurrences by chapter</string>
+    <string name="editor_cd_jump_chapter">Jump to chapter</string>
     <string name="editor_dialog_goto_line_title">Go to line</string>
     <string name="editor_dialog_goto_line_label">Line (1–%1$d)</string>
     <string name="editor_btn_go">Go</string>
@@ -143,6 +156,8 @@
     <string name="settings_display_markdown_support">Markdown support</string>
     <string name="settings_display_block_cursor">Block cursor</string>
     <string name="settings_display_blinking_cursor">Blinking cursor</string>
+    <string name="settings_display_page_nav_buttons">Page up / down buttons</string>
+    <string name="settings_display_page_nav_buttons_hint">Page up/down zones at the bottom right of the editor, for proofreading on e-ink readers where swiping is hard. Also maps the hardware PageUp/PageDown and volume keys to page turns. Each press scrolls by about one screen, with no animation.</string>
     <string name="settings_display_spell_check">Spell check</string>
     <string name="settings_display_spell_check_language">Spell check language</string>
     <string name="settings_display_markup">Markup</string>
@@ -166,6 +181,9 @@
     <string name="settings_timer_alert_dialog">Alert dialog</string>
     <string name="settings_timer_show_in_status_bar">Show in status bar</string>
     <string name="settings_misc_hemingway_mode">Hemingway mode</string>
+    <string name="settings_misc_cursor_section">Cursor position</string>
+    <string name="settings_misc_cursor_key_mode">Remember position/stats by</string>
+    <string name="settings_misc_cursor_key_mode_hint">"path": per exact file location (default). "name": by filename only — survives moving/renaming the note into another folder, but two notes with the same filename in different folders then share one saved position and word-count history.</string>
     <string name="settings_misc_language_section">Language</string>
     <string name="settings_misc_app_language">App language</string>
     <string name="settings_misc_documents_folder">Documents folder</string>

@@ -49,6 +49,15 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(ctx)
     }
 
+    // Page up/down and volume keys as page turns (page_nav_buttons), when the editor itself
+    // has no focus to receive them (see WrithdeckViewModel.pageKeyHandler). Key-up is
+    // consumed too, or the system would still show its volume UI.
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        vm.pageKeyHandler?.invoke(keyCode, event.repeatCount > 0) == true || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        vm.pageKeyHandler?.invoke(keyCode, true) == true || super.onKeyUp(keyCode, event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -139,6 +148,29 @@ private fun writhdeckColorScheme(tc: ThemeColors, useDark: Boolean): ColorScheme
     val dim    = hexColor(tc.commentColor)
     val onAcc  = onColor(accent)
     val base   = if (useDark) darkColorScheme() else lightColorScheme()
+    if (tc.highContrast) {
+        // E-ink: flat surfaces (a tinted grey container only dithers), text and outlines
+        // in the full foreground colour, one light grey reserved for selected/active rows.
+        val sel = lerp(bg, fg, 0.18f)
+        return base.copy(
+            primary = fg, onPrimary = bg,
+            primaryContainer = sel, onPrimaryContainer = fg,
+            secondary = fg, onSecondary = bg,
+            secondaryContainer = sel, onSecondaryContainer = fg,
+            tertiary = fg, onTertiary = bg,
+            tertiaryContainer = sel, onTertiaryContainer = fg,
+            background = bg, onBackground = fg,
+            surface = bg, onSurface = fg,
+            surfaceVariant = bg, onSurfaceVariant = fg,
+            surfaceTint = bg,
+            inverseSurface = fg, inverseOnSurface = bg, inversePrimary = bg,
+            outline = fg, outlineVariant = fg,
+            scrim = Color.Black,
+            surfaceBright = bg, surfaceDim = bg,
+            surfaceContainer = bg, surfaceContainerHigh = bg, surfaceContainerHighest = bg,
+            surfaceContainerLow = bg, surfaceContainerLowest = bg,
+        )
+    }
     return base.copy(
         primary                  = accent,
         onPrimary                = onAcc,
