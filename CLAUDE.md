@@ -114,7 +114,7 @@ The editor uses `AndroidView { FlingEditText }` (a private `EditText` subclass �
 
 **Search spans** — `LaunchedEffect(searchMatches, findMatchIndex)` runs on main dispatcher, directly calls `editable.setSpan(SearchBgSpan/SearchCurrentBgSpan/SearchCurrentFgSpan, ...)`. Then `editText.setSelection(match)` to scroll.
 
-**Undo/redo** — native Android EditText handles Ctrl+Z automatically (API 23+, minSdk=26). No `ArrayDeque` needed.
+**Undo/redo** — native Android EditText handles Ctrl+Z automatically (API 23+; minSdk is 22 since 2026-12-06, so undo is untested on Android 5.1). No `ArrayDeque` needed.
 
 **Format menu (≡ → Format)** — three pure functions, ports of `editor.js`'s `applyHeading`/`applyLineMarker`/`applyInlineMarker`, all `(text, selStart, selEnd, marker[, level]): Triple<String, Int, Int>?` (`null` if marker empty):
 - `applyHeadingLevel(text, selStart, selEnd, marker, level)` — H1/H2/H3, repeats `marker` ×`level`, detects/replaces existing heading level.

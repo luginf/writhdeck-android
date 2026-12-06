@@ -790,6 +790,9 @@ private fun spellCheckLanguageOptions(): List<String> {
     val context = LocalContext.current
     return remember {
         try {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+                return@remember listOf("system")
+            }
             val tsm = context.getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE)
                 as? TextServicesManager ?: return@remember listOf("system")
             val info = tsm.currentSpellCheckerInfo

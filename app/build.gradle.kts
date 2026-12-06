@@ -60,7 +60,7 @@ android {
 
     defaultConfig {
         applicationId = "com.writhdeck.app"
-        minSdk = 26
+        minSdk = 22
         targetSdk = 35
         versionCode = computedVersionCode
         versionName = computedVersionName

@@ -151,8 +151,10 @@ private class FlingEditText(context: Context) : EditText(context) {
         // Autofill/Content Capture aren't useful for a plain text document either, but
         // disabling only these two did NOT fix the keyboard-show stall below - see
         // sendAccessibilityEventUnchecked for the actual fix and why.
-        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO)
         }
     }
@@ -182,6 +184,14 @@ private class FlingEditText(context: Context) : EditText(context) {
 
     private val scroller = OverScroller(context)
     var selectionChangeListener: (() -> Unit)? = null
+
+    /** Scroll listener usable on API 22 (View.setOnScrollChangeListener is API 23+). */
+    var scrollYListener: ((Int) -> Unit)? = null
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        scrollYListener?.invoke(t)
+    }
 
     // Caret drawn ourselves in onDraw rather than relying on the native caret, for two
     // reasons:
@@ -1795,7 +1805,7 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
 
                         // Keep the line-numbers gutter's scroll position in sync with the editor,
                         // and re-check spelling for newly-visible lines.
-                        setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                        scrollYListener = { scrollY ->
                             gutterRef.value?.scrollTo(0, scrollY)
                             spellCheckTick++
                         }
@@ -1818,7 +1828,9 @@ fun EditorScreen(vm: WrithdeckViewModel, onBack: () -> Unit, onNavigateSettings:
                             override fun onDestroyActionMode(mode: ActionMode) {}
                         }
                         customSelectionActionModeCallback = contextMenuCallback
-                        customInsertionActionModeCallback = contextMenuCallback
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            customInsertionActionModeCallback = contextMenuCallback
+                        }
                     }.also { editorRef.value = it }
                 },
                 update = { editText ->

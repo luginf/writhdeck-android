@@ -122,7 +122,7 @@ object StateStore {
     )
 
     fun updateDaily(state: AppState, path: String, wordCount: Int, today: String): AppState {
-        val fileData = state.daily.getOrDefault(path, emptyMap()).toMutableMap()
+        val fileData = (state.daily[path] ?: emptyMap()).toMutableMap()
         val existing = fileData[today] ?: 0
         if (wordCount <= existing) return state
         fileData[today] = wordCount
